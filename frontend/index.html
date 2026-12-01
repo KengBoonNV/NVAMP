@@ -3159,11 +3159,11 @@ document.addEventListener("click",e=>{ const a=e.target.closest&&e.target.closes
 
 function vWI(el){
   const f=vWI.f||(vWI.f={q:"",kind:"All types",status:"Active",atype:"All asset types"}); const ed=can("wiEdit");
-  if(!ed) f.status="Published";
+  const st=ed?f.status:"Published";
   const scoped=D.wis.filter(wi=>wiVisible(wi)&&wiInScope(wi));
   const types=[...new Set(D.machines.filter(isLive).map(m=>m.type).filter(Boolean))].sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b));
   const typeOf=wi=>wi.allOfType?wi.machineType:((M(wi.machineId)||{}).type||wi.machineType);
-  const list=scoped.filter(wi=>(f.status==="All"||(f.status==="Active"?wi.status!=="Archived":wi.status===f.status))&&(f.kind==="All types"||wi.kind===f.kind||wi.kind==="Both")&&(f.atype==="All asset types"||typeOf(wi)===f.atype)
+  const list=scoped.filter(wi=>(st==="All"||(st==="Active"?wi.status!=="Archived":wi.status===st))&&(f.kind==="All types"||wi.kind===f.kind||wi.kind==="Both")&&(f.atype==="All asset types"||typeOf(wi)===f.atype)
     &&[wi.id,wi.title,wi.description,wiAsset(wi),wiComp(wi),...(wi.steps||[]).map(s=>s.t)].join(" ").toLowerCase().includes(f.q.toLowerCase()))
     .sort((a,b)=>typeRank(typeOf(a))-typeRank(typeOf(b))||wiAsset(a).localeCompare(wiAsset(b))||String(a.title).localeCompare(String(b.title)));
   const pub=scoped.filter(wi=>wi.status==="Published"); const live=liveMachines();

@@ -9,8 +9,10 @@ work order, add it to an existing one, or close it.
 
 | Environment | Base URL |
 |---|---|
-| Dev (testing) | `https://nvamp--dev.ninjavan.apps.substrait.build` |
-| Production | Production gets its own URL once NVAMP goes live, with its own key and its own data |
+| Dev (testing) | `https://nvamp.dev.ninjavan.apps.ninjavan.substrait.build` |
+| Production | `https://nvamp.prod.ninjavan.apps.ninjavan.substrait.build` |
+
+Each environment has its own API key and its own data. The older addresses (`nvamp--dev.ninjavan.apps.substrait.build` and `nvamp.ninjavan.apps.substrait.build`) stop working after Friday, 4 December 2026.
 
 Every request needs the API key in a header:
 
