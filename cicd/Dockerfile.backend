@@ -1,10 +1,11 @@
 # NVAMP backend. Built from the repo root. EXPOSE 8000, GET /health, API under /api.
 FROM python:3.12-slim
-# Security updates. The explicit zlib1g upgrade also changes this layer's cache key, so a
-# cached layer from before Debian's fix (CVE-2026-85091) can't be reused.
+# Security updates. The explicit --only-upgrade list also changes this layer's cache key, so a
+# cached layer from before Debian's fixes can't be reused: zlib1g (CVE-2026-85091) and OpenSSL
+# 3.5.10 from DSA-6682-1 (CVE-2026-107494, CVE-2026-124709).
 RUN apt-get update \
  && apt-get upgrade -y \
- && apt-get install -y --only-upgrade zlib1g \
+ && apt-get install -y --only-upgrade zlib1g openssl libssl3t64 openssl-provider-legacy \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY backend/requirements.txt .
