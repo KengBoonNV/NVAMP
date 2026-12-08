@@ -113,6 +113,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .list li{padding:8px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:10px;align-items:center}
 .list li:last-child{border-bottom:none}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.filters>.muted.small{align-self:center}
+.nowrap{white-space:nowrap}
+.wodates{display:inline-flex;align-items:center;gap:4px}.wodates input[type=date]{width:auto}
 .empty{padding:24px;text-align:center;color:var(--muted)}
 /* modal */
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto;z-index:20}
@@ -1385,7 +1388,7 @@ function addMachine(){ if(!guard("structure")) return;
 
 /* ---------- WORK ORDERS ---------- */
 function vWOs(el){
-  const f=vWOs.f||(vWOs.f={status:"Open items",type:"All",tech:"All",q:""});
+  const f=vWOs.f||(vWOs.f={status:"Open items",type:"All",tech:"All",q:"",cFrom:"",cTo:"",dFrom:"",dTo:""});
   const ids=new Set(siteMachines().map(m=>m.id));
   /* imported MaintainX work orders may name a machine group (e.g. SG-DWS) or no asset at all */
   const looseIn=w=>{ const mem=D.machines.filter(m=>m.parent===w.machineId); return mem.length?mem.some(m=>ids.has(m.id)):(SITE==="All sites"&&OP==="All operations"&&inCountry(w.country)); };
@@ -1394,16 +1397,25 @@ function vWOs(el){
   if(f.type!=="All") list=list.filter(w=>w.type===f.type);
   if(f.tech!=="All") list=list.filter(w=>w.assignee===f.tech);
   if(f.q) list=list.filter(w=>(w.id+w.title+w.machineId+" "+(w.machineLabel||"")+" "+(w.component||"")+" "+((M(w.machineId)||{}).name||"")).toLowerCase().includes(f.q.toLowerCase()));
+  /* date search: created / due / completed dates are ISO YYYY-MM-DD, so string comparison works */
+  const inRange=(key,a,b)=>{ if(!a&&!b) return; if(a&&b&&a>b) [a,b]=[b,a]; list=list.filter(w=>{ const d=String(w[key]||"").slice(0,10); return !!d&&(!a||d>=a)&&(!b||d<=b); }); };
+  inRange("created",f.cFrom,f.cTo); inRange("due",f.dFrom,f.dTo);
+  const anyDate=!!(f.cFrom||f.cTo||f.dFrom||f.dTo);
   const pr={Critical:0,High:1,Medium:2,Low:3};
   list.sort((a,b)=>(openWO(b)-openWO(a))||((pr[a.priority]??9)-(pr[b.priority]??9))||String(a.due).localeCompare(String(b.due)));
   el.innerHTML=`<div class="head"><div><h2>Work orders</h2><p>Preventive (PM) and corrective (CM) maintenance jobs for technicians.</p></div><div class="row"><button class="btn w" data-mximport="wos" data-perm="settings">Import CSV</button><button class="btn primary w" id="nw" data-perm="woCreate">+ New work order</button></div></div>
   <div class="filters"><select data-f="status">${opts(["Open items","All","Open","In progress","On hold","Completed"],f.status)}</select>
   <select data-f="type">${opts(["All","PM","CM"],f.type)}</select><select data-f="tech">${opts(["All",...(D.settings.techs||[])],f.tech)}</select>
-  <input data-f="q" placeholder="Search…" value="${esc(f.q)}"></div>
-  <div class="card"><div class="tablewrap"><table><tr><th>ID</th><th>Type</th><th>Machine</th><th>Title</th><th>Priority</th><th>Assignee</th><th>Due</th><th>Status</th></tr>
-  ${list.map(w=>{ const late=openWO(w)&&w.due<iso(today); return `<tr class="click" data-id="${esc(w.id)}"><td>${esc(w.id)}</td><td>${esc(w.type)}</td><td>${esc(w.machineId||w.machineLabel||"")}${w.component?`<br><span class="small muted">› ${esc(compShort(M(w.machineId),w.component))}</span>`:""}</td><td>${esc(w.title)}${(w.tickets||[]).length?` <span class="small s-info" title="Opened from ticket ${esc(w.tickets.join(", "))}">🎫 ${esc(w.tickets[0])}${w.tickets.length>1?" +"+(w.tickets.length-1):""}</span>`:""}${ckProgress(w)?` <span class="small ${ckProgress(w).done===ckProgress(w).total?"s-good":"muted"}">☑ ${ckProgress(w).done}/${ckProgress(w).total}</span>`:""}${(w.photos||[]).length?` <span class="small muted" title="${w.photos.length} photo(s)">📷${w.photos.length}</span>`:""}</td><td>${pill(prioCls[w.priority],w.priority)}</td><td>${esc(w.assignee)}</td><td>${late?`<span class="s-crit" title="Past due">⚠ ${fmtD(w.due)}</span>`:fmtD(w.due)}</td><td>${pill(woCls[w.status],w.status)}</td></tr>`;}).join("")}</table>
+  <input data-f="q" placeholder="Search…" value="${esc(f.q)}">
+  <span class="wodates"><span class="small muted">Created</span><input type="date" data-f="cFrom" value="${esc(f.cFrom)}" title="Created from (inclusive)"><span class="small muted">–</span><input type="date" data-f="cTo" value="${esc(f.cTo)}" title="Created to (inclusive)"></span>
+  <span class="wodates"><span class="small muted">Due</span><input type="date" data-f="dFrom" value="${esc(f.dFrom)}" title="Due from (inclusive)"><span class="small muted">–</span><input type="date" data-f="dTo" value="${esc(f.dTo)}" title="Due to (inclusive)"></span>
+  ${anyDate?`<button class="btn w" id="woDtClr">Clear dates</button>`:""}
+  <span class="muted small">${list.length} shown</span></div>
+  <div class="card"><div class="tablewrap"><table><tr><th>ID</th><th>Type</th><th>Machine</th><th>Title</th><th>Priority</th><th>Assignee</th><th>Created</th><th>Due</th><th>Status</th></tr>
+  ${list.map(w=>{ const late=openWO(w)&&w.due<iso(today); return `<tr class="click" data-id="${esc(w.id)}"><td>${esc(w.id)}</td><td>${esc(w.type)}</td><td>${esc(w.machineId||w.machineLabel||"")}${w.component?`<br><span class="small muted">› ${esc(compShort(M(w.machineId),w.component))}</span>`:""}</td><td>${esc(w.title)}${(w.tickets||[]).length?` <span class="small s-info" title="Opened from ticket ${esc(w.tickets.join(", "))}">🎫 ${esc(w.tickets[0])}${w.tickets.length>1?" +"+(w.tickets.length-1):""}</span>`:""}${ckProgress(w)?` <span class="small ${ckProgress(w).done===ckProgress(w).total?"s-good":"muted"}">☑ ${ckProgress(w).done}/${ckProgress(w).total}</span>`:""}${(w.photos||[]).length?` <span class="small muted" title="${w.photos.length} photo(s)">📷${w.photos.length}</span>`:""}</td><td>${pill(prioCls[w.priority],w.priority)}</td><td>${esc(w.assignee)}</td><td class="nowrap">${w.created?fmtD(String(w.created).slice(0,10)):""}</td><td class="nowrap">${late?`<span class="s-crit" title="Past due">⚠ ${fmtD(w.due)}</span>`:fmtD(w.due)}</td><td>${pill(woCls[w.status],w.status)}</td></tr>`;}).join("")}</table>
   ${list.length?"":`<div class="empty">${CONN==="connecting"?"Loading…":"No work orders match"}</div>`}</div></div>`;
-  el.querySelectorAll("[data-f]").forEach(i=>{ const ev=i.tagName==="INPUT"?"input":"change"; i.addEventListener(ev,()=>{ f[i.dataset.f]=i.value; render(); }); });
+  el.querySelectorAll("[data-f]").forEach(i=>{ const ev=i.tagName==="INPUT"&&i.type!=="date"?"input":"change"; i.addEventListener(ev,()=>{ f[i.dataset.f]=i.value; render(); }); });
+  const clr=el.querySelector("#woDtClr"); if(clr) clr.onclick=()=>{ f.cFrom=f.cTo=f.dFrom=f.dTo=""; render(); };
   el.querySelector("#nw").onclick=()=>woForm();
   el.querySelectorAll("tr.click").forEach(r=>r.onclick=()=>woDetail(r.dataset.id));
 }
