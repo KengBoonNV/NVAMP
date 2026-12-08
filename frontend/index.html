@@ -190,6 +190,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .chg li{margin:1px 0}
 .chg s{color:var(--muted)}
 .banner{background:var(--surface-2);border:1px dashed var(--border);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--text-2);margin-bottom:14px}
+.vabanner{border:1px solid var(--series-1);border-left-width:4px;color:var(--text)}.vabanner .btn{margin-left:6px}
+.viewas{margin-top:6px;display:flex;flex-direction:column;gap:4px}.viewas label{display:flex;flex-direction:column;gap:2px}.viewas select{font-size:12px;padding:3px 6px}
 pre.report{white-space:pre-wrap;background:var(--surface-2);padding:12px;border-radius:8px;font-size:12px;max-height:300px;overflow:auto}
 </style>
 <script src="/nvamp-runtime.js"></script>
@@ -470,8 +472,13 @@ async function registerMe(){ if(!db||!ME||!CAN_WRITE) return; try{ let nm=NAMES[
   const ref=db.doc("members/"+ME); const cur=await ref.get(); const d=cur.exists?cur.data():null; if(d&&d.lastSeen===iso(today)&&!d.name) return;
   await ref.set(Object.assign({},d||{},{lastSeen:iso(today),firstSeen:(d&&d.firstSeen)||iso(today)})); }catch(e){} }
 function personOf(uid){ return (D.settings.people||{})[uid]||null; }
-function rolesOf(uid){ if(uid&&uid===ME&&IS_OWNER) return ["admin"]; const p=personOf(uid); return (p&&p.roles)||[]; }
-function countriesOf(uid){ const p=personOf(uid); return (p&&p.countries&&p.countries.length)?p.countries:[defCountry()]; }
+/* "View as": the owner can preview NVAMP as any one role in one country (kept per browser).
+   Only the page's buttons and screens change: what is saved is real, under the owner's name,
+   and the server still treats the owner as owner. */
+let VIEW_AS=null; const ownerNow = () => IS_OWNER && !VIEW_AS;
+function setViewAs(v){ VIEW_AS=v&&v.role?{role:v.role,countries:v.countries&&v.countries.length?v.countries:[defCountry()]}:null; try{ VIEW_AS?localStorage.setItem("nvamp-viewas",JSON.stringify(VIEW_AS)):localStorage.removeItem("nvamp-viewas"); }catch(e){} COUNTRY=null; closeModal(); render(); }
+function rolesOf(uid){ if(uid&&uid===ME&&IS_OWNER) return VIEW_AS?[VIEW_AS.role]:["admin"]; const p=personOf(uid); return (p&&p.roles)||[]; }
+function countriesOf(uid){ if(uid&&uid===ME&&IS_OWNER&&VIEW_AS) return VIEW_AS.countries; const p=personOf(uid); return (p&&p.countries&&p.countries.length)?p.countries:[defCountry()]; }
 const hasRole = r => rolesOf(ME).includes(r);
 function can(perm,country){ if(!CAN_WRITE||!ME) return false; const R=rolesOf(ME); if(R.includes("admin")) return true;
   if(!(PERM[perm]||[]).some(r=>R.includes(r))) return false; if(country&&!countriesOf(ME).includes(country)) return false; return true; }
@@ -604,7 +611,7 @@ const TK_STATE=[["Running","Running normally","Still running, but something isn'
 const tkStateLbl = s => (TK_STATE.find(x=>x[0]===s)||[s,s])[1];
 const TK_REJECT=["Operator or process issue","Upstream or downstream equipment","Duplicate of another ticket","No fault found","Other"];
 const TK_VIEWS_OPS=["tickets","machines"];
-const opsOnly = () => { if(!ME||IS_OWNER) return false; const R=rolesOf(ME); return R.length>0&&R.every(r=>r==="operations"); };
+const opsOnly = () => { if(!ME||ownerNow()) return false; const R=rolesOf(ME); return R.length>0&&R.every(r=>r==="operations"); };
 const tkTitle = t => { const s=String(t.desc||"").split(/\r?\n/)[0].trim(); return s?(s.length>70?s.slice(0,70)+"…":s):"Machine problem"; };
 const tkMachine = t => t.woMachine||t.machineId;
 const tkInScope = t => { const m=M(tkMachine(t))||M(t.machineId); return m?inSite(m):inCountry(t.country); };
@@ -823,13 +830,18 @@ function renderNav(){
   };
   document.getElementById("navlinks").innerHTML = (opsOnly()?VIEWS.filter(x=>TK_VIEWS_OPS.includes(x[0])):VIEWS).map(([k,l])=>`<a href="#${k}" class="${k===v?"active":""}">${l}${badges[k]?`<span class="badge" title="Needs attention">${badges[k]}</span>`:""}</a>`).join("");
   const who=document.getElementById("whoami");
-  who.innerHTML = ME ? `Signed in as <b>${esc(nameOf(ME,"you"))}</b><br>${(()=>{ const R=rolesOf(ME); return R.length?R.map(r=>(ROLE_DEFS.find(d=>d[0]===r)||[r,r])[1].split(" / ")[0]).join(", ")+(IS_OWNER?" · Owner":""):(CAN_WRITE?"No role assigned yet":"View only"); })()}` : "";
+  who.innerHTML = ME ? `Signed in as <b>${esc(nameOf(ME,"you"))}</b><br>${(()=>{ const R=rolesOf(ME); return R.length?R.map(r=>(ROLE_DEFS.find(d=>d[0]===r)||[r,r])[1].split(" / ")[0]).join(", ")+(ownerNow()?" · Owner":VIEW_AS?" (preview)":""):(CAN_WRITE?"No role assigned yet":"View only"); })()}` : "";
+  if(ME&&IS_OWNER){ const cl=countryList(); const va=VIEW_AS||{};
+    who.insertAdjacentHTML("beforeend",`<div class="viewas"><label class="small">View as<select id="vaRole"><option value="">Owner (everything)</option>${ROLE_DEFS.map(([k,l])=>`<option value="${k}" ${va.role===k?"selected":""}>${esc(l.split(" / ")[0])}</option>`).join("")}</select></label>${VIEW_AS&&VIEW_AS.role!=="admin"?`<label class="small">in<select id="vaCtry">${cl.map(c=>`<option value="${c}" ${(va.countries||[])[0]===c?"selected":""}>${esc(countryName(c))}</option>`).join("")}</select></label>`:""}</div>`);
+    who.querySelector("#vaRole").onchange=e=>setViewAs(e.target.value?{role:e.target.value,countries:VIEW_AS?VIEW_AS.countries:[defCountry()]}:null);
+    const vc=who.querySelector("#vaCtry"); if(vc) vc.onchange=e=>setViewAs({role:VIEW_AS.role,countries:[e.target.value]}); }
   const c=document.getElementById("conn");
   c.innerHTML = CONN==="ready" ? `<span class="s-good">●</span> Live · shared with your team` : CONN==="connecting" ? `<span class="s-warn">●</span> Connecting to shared data…` : CONN==="slow" ? `<span class="s-warn">●</span> Shared data not reachable yet — showing what's loaded` : `<span class="s-crit">●</span> Shared data unavailable in this view`;
 }
 const siteSel=document.getElementById("siteSel");
 const ctrySel=document.getElementById("ctrySel");
 function renderCtrySel(){ const cl=countryList(); const own=countriesOf(ME); const admin=rolesOf(ME).includes("admin");
+  if(VIEW_AS&&!admin&&COUNTRY&&COUNTRY!=="All countries"&&!own.includes(COUNTRY)) COUNTRY=null;
   if(COUNTRY===null&&ME&&(D.settings.people||IS_OWNER)) COUNTRY=(!admin&&own.length===1)?own[0]:"All countries"; if(COUNTRY&&COUNTRY!=="All countries"&&!cl.includes(COUNTRY)) COUNTRY="All countries";
   ctrySel.innerHTML=`<option value="All countries" ${!COUNTRY||COUNTRY==="All countries"?"selected":""}>All countries</option>`+cl.map(c=>{ const ci=countryInfo(c); return `<option value="${c}" ${COUNTRY===c?"selected":""}>${esc(ci.name)}${ci.status!=="active"?" (setting up)":""}</option>`; }).join("");
   const sub=document.getElementById("subTitle"); if(sub) sub.textContent="Ninja Van Automation Maintenance Platform · "+(scopeCountry()?countryName(COUNTRY)+" pilot":"Regional pilot"); }
@@ -852,6 +864,9 @@ function render(){
   ({dashboard:vDashboard,tickets:vTickets,machines:vMachines,workorders:vWOs,pm:vPM,wi:vWI,parts:vParts,purchase:vPRs,vendors:vVendors,reports:vReports,audit:vAudit,settings:vSettings})[v](main);
   applyPerms(main);
   if(scopeCountry()&&!["settings","audit"].includes(v)&&!(D.settings.sites||[]).some(x=>countryOfSite(x)===COUNTRY)){ const ci=countryInfo(COUNTRY); main.insertAdjacentHTML("afterbegin",`<div class="banner">${esc(ci.name)} is being set up: no hubs added yet${ci.opsNote?" ("+esc(ci.opsNote)+")":""}. ${can("settings")?`Add its hubs in <a href="#settings">Team &amp; settings → Countries &amp; sites</a>, then load its assets and parts.`:"An Admin will add its hubs and load its assets and parts."}</div>`); }
+  if(VIEW_AS){ const rl=(ROLE_DEFS.find(d=>d[0]===VIEW_AS.role)||[0,VIEW_AS.role])[1].split(" / ")[0];
+    main.insertAdjacentHTML("afterbegin",`<div class="banner vabanner">👁 You're viewing NVAMP as <b>${esc(rl)}</b>${VIEW_AS.role==="admin"?"":` in <b>${esc(VIEW_AS.countries.map(countryName).join(", "))}</b>`}: the screens and buttons that role gets. Anything you save is real and is recorded under your name. <button type="button" class="btn sm" id="vaOff">Back to owner view</button></div>`);
+    main.querySelector("#vaOff").onclick=()=>setViewAs(null); }
   if(ME&&CAN_WRITE&&CONN!=="none"&&!rolesOf(ME).length) main.insertAdjacentHTML("afterbegin",`<div class="banner">You don't have a role in NVAMP yet, so you can view but not change anything. Ask a Regional Engineer (Admin) to assign your role in Team &amp; settings → People &amp; roles.</div>`);
   if(CONN==="none") main.insertAdjacentHTML("afterbegin",`<div class="banner">Shared data isn't available in this view. Sign in with your company Google account to see and update your team's records.</div>`);
   else if(CONN==="slow") main.insertAdjacentHTML("afterbegin",`<div class="banner">Can't reach the shared data yet. What you see may be incomplete or out of date; it will update by itself once the connection returns.</div>`);
@@ -2952,7 +2967,7 @@ function addPersonForm(){ if(!guard("settings")) return;
         const P=D.settings.people=D.settings.people||{}; P[picked.id]=entry; closeModal(); render(); } });
   });
 }
-function peopleTable(edit){ const P=D.settings.people||{}; const rmCol=!!edit&&IS_OWNER; const ids=[...new Set([...D.members.map(m=>m.id),...Object.keys(P),...(ME?[ME]:[])])];
+function peopleTable(edit){ const P=D.settings.people||{}; const rmCol=!!edit&&ownerNow(); const ids=[...new Set([...D.members.map(m=>m.id),...Object.keys(P),...(ME?[ME]:[])])];
   const cs=D.settings.countries; const ctryAll=[...new Set([defCountry(),...(Array.isArray(cs)?cs.map(c=>typeof c==="string"?c:c.code).filter(Boolean):cs&&typeof cs==="object"?Object.keys(cs):["SG","MY","ID","PH"])])];
   const rows=ids.map(u=>{ const p=P[u]||{}; const mem=D.members.find(m=>m.id===u)||{}; const owner=u===ME&&IS_OWNER; const R=owner?["admin"]:(p.roles||[]); const C=(p.countries&&p.countries.length)?p.countries:[defCountry()];
     const nm=nameOf(u,p.name||mem.name||"Unnamed person"); const dis=edit&&!owner?"":"disabled";
@@ -2970,7 +2985,7 @@ function vSettings(el){
   el.innerHTML=`<div class="head"><div><h2>Team &amp; settings</h2><p>Shared lists used across the platform, and who can do what.</p></div></div>
   <div class="grid two">
     <div class="card" style="grid-column:1/-1"><h3>People &amp; roles</h3>
-      <p class="small muted" style="margin-top:-4px">Roles stack: a person gets every permission of each role ticked. Country limits Planner, Approver, Technician, Store keeper and Operations team lead to those countries. Give Operations team lead to team leaders and above only; on its own it shows just Tickets and Machine status. Admin covers all countries. Use <b>+ Add person</b> to set someone up before they first sign in. Anyone who opens NVAMP also appears here. To remove someone's access, untick all their roles${IS_OWNER?`, or use <b>Remove</b> to take them off this list`:""}.</p>
+      <p class="small muted" style="margin-top:-4px">Roles stack: a person gets every permission of each role ticked. Country limits Planner, Approver, Technician, Store keeper and Operations team lead to those countries. Give Operations team lead to team leaders and above only; on its own it shows just Tickets and Machine status. Admin covers all countries. Use <b>+ Add person</b> to set someone up before they first sign in. Anyone who opens NVAMP also appears here. To remove someone's access, untick all their roles${ownerNow()?`, or use <b>Remove</b> to take them off this list`:""}.</p>
       ${peopleTable(canAdmin)}
       ${canAdmin?`<div class="actions"><button class="btn" id="addPerson">+ Add person</button><button class="btn primary" id="svPeople">Save roles</button></div>`:`<p class="small muted">Only Admins can change roles.</p>`}
       <details style="margin-top:8px"><summary class="small">What each role can do</summary>${roleMatrix()}</details>
@@ -2998,7 +3013,7 @@ function vSettings(el){
       ${canAdmin?`<div class="actions"><button class="btn primary" id="svL">Save lists</button></div>`:""}</div>
   </div>
   ${canAdmin?`<div class="card" style="margin-top:12px"><h3>Back up all data <span class="small muted" style="font-weight:400">· admins</span></h3><p class="small">Downloads every record in NVAMP (machines, parts, work orders, PM plans, tickets, purchase requests, stock takes, vendors, performance data, settings and the activity log) as one JSON file. Photos, signatures and documents stay in NVAMP; the file keeps their references. Keep a copy somewhere safe, e.g. your Desktop\\nvamp\\data folder.</p><div class="actions" style="justify-content:flex-start"><button class="btn primary" id="bkAll">Download full backup</button></div></div>`:""}
-  ${IS_OWNER?`<div class="card" style="margin-top:12px"><h3>Clear all data <span class="small muted" style="font-weight:400">· owner only</span></h3><p class="small">Deletes every machine, part, work order, PM plan, purchase request, approval, status log entry and metric for everyone, for example to remove the sample data before loading your real setup. Technician and site lists are kept. This can't be undone.</p>
+  ${ownerNow()?`<div class="card" style="margin-top:12px"><h3>Clear all data <span class="small muted" style="font-weight:400">· owner only</span></h3><p class="small">Deletes every machine, part, work order, PM plan, purchase request, approval, status log entry and metric for everyone, for example to remove the sample data before loading your real setup. Technician and site lists are kept. This can't be undone.</p>
   <div class="row"><input id="confirmTxt" placeholder="Type DELETE to confirm"><button class="btn danger" id="wipe">Clear all data</button></div></div>`:""}`;
   el.querySelectorAll("[data-sc]").forEach(b=>b.onclick=()=>{ vSettings.c=b.dataset.sc; render(); });
   const lines=n=>{ const x=el.querySelector(`[name="${n}"]`); return x?x.value.split(/\r?\n/).map(y=>y.trim()).filter(Boolean):[]; };
@@ -3024,7 +3039,7 @@ function vSettings(el){
   /* Owner only: remove a person — their roles and their member record. Work orders, logs and
      other history keep their id. Someone who can still sign in reappears with no role. */
   el.querySelectorAll("[data-rmperson]").forEach(b=>b.onclick=busy(b,async()=>{
-    if(!IS_OWNER){ toast("Only the NVAMP owner can remove people"); return; }
+    if(!ownerNow()){ toast("Only the NVAMP owner can remove people"); return; }
     const uid=b.dataset.rmperson; if(!uid||uid===ME) return; const hadRoles=!!(s.people||{})[uid];
     const pn=personName(uid), rl=((s.people||{})[uid]||{}).roles||[];
     const nm=pn&&pn!=="Unnamed"?pn:`Unnamed person (id ${uid.length>10?uid.slice(0,8)+"…":uid}${rl.length?", "+rl.join("/"):""})`;
@@ -3040,7 +3055,7 @@ function vSettings(el){
       const prev=(s.people||{})[uid]||{};
       if(roles.length||prev.roles) people[uid]={roles,countries:countries.length?countries:[defCountry()]}; });
     const admins=Object.values(people).filter(p=>p.roles.includes("admin")).length;
-    if(!admins&&!IS_OWNER){ toast("Keep at least one Admin"); return; }
+    if(!admins&&!ownerNow()){ toast("Keep at least one Admin"); return; }
     const same=(a,b)=>!!b&&JSON.stringify(a.roles)===JSON.stringify(b.roles||[])&&JSON.stringify(a.countries)===JSON.stringify(b.countries||[defCountry()]);
     const changed=Object.keys(people).filter(u=>!same(people[u],(s.people||{})[u])).map(u=>personName(u)+": "+(people[u].roles.join(", ")||"no role"));
     if(!changed.length){ toast("No changes"); return; }
@@ -3333,6 +3348,7 @@ async function connect(){
   }catch(e){ db=null; }
   if(user){ try{ ME=await user.id(); }catch(e){}
     try{ IS_OWNER=!!(await user.isOwner()); }catch(e){}
+    if(IS_OWNER){ try{ const v=JSON.parse(localStorage.getItem("nvamp-viewas")||"null"); if(v&&v.role&&ROLE_DEFS.some(d=>d[0]===v.role)) VIEW_AS={role:v.role,countries:Array.isArray(v.countries)&&v.countries.length?v.countries:["SG"]}; }catch(e){} }
     try{ IS_APPROVER=IS_OWNER||!!(await user.canEdit()); }catch(e){}
     try{ const w=await user.can("data.write"); CAN_WRITE = w===null||w===undefined ? true : !!w; }catch(e){} }
   if(!db){ CONN="none"; CAN_WRITE=false; render(); return; }
