@@ -156,7 +156,8 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .wisteps{list-style:none;margin:0 0 8px;padding:0}.wistep{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--border)}.wistep .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}.wistep .b{flex:1;min-width:0}.wistep .tx{white-space:pre-wrap}.wistep textarea{width:100%;box-sizing:border-box}.wistep .photos{margin:6px 0 0}
 .wibox{border:1px solid var(--border);border-left:4px solid var(--series-1);border-radius:8px;padding:8px 12px;margin:0 0 12px;background:var(--surface-2)}.wisafe{border:1px solid var(--border);border-left:4px solid var(--warn-ink);border-radius:8px;padding:8px 12px;margin:10px 0;background:var(--surface-2)}
 .photos{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}.photos .ph{position:relative;width:120px;height:90px;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:11px;text-align:center;color:var(--text-2)}
-.photos .ph img{width:100%;height:100%;object-fit:cover;cursor:zoom-in}.photos .ph .x{position:absolute;top:2px;right:2px;background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:4px;font-size:11px;padding:1px 5px;cursor:pointer}
+.photos .ph img{width:100%;height:100%;object-fit:cover;cursor:zoom-in}.photos .ph .mvp{position:absolute;bottom:2px;right:2px;display:flex;gap:2px}.ph .mvp button{background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:4px;font-size:11px;padding:1px 5px;cursor:pointer}
+.ph .x{position:absolute;top:2px;right:2px;background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:4px;font-size:11px;padding:1px 5px;cursor:pointer}
 .crit-Critical{color:var(--critical-ink);font-weight:600}.crit-Important{color:var(--serious-ink);font-weight:600}.crit-Normal{color:var(--text-2)}
 .gap{color:var(--warn-ink)}
 .mtabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin:-4px 0 12px}.mtabs button{background:none;border:0;border-bottom:2px solid transparent;padding:6px 10px;font:inherit;color:var(--text-2);cursor:pointer;margin-bottom:-1px}.mtabs button.on{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
@@ -461,9 +462,9 @@ function machineOpts(sel){ return D.machines.filter(m=>isLive(m)||m.id===sel).ma
    Owner is always Admin. Country scope limits non-admin roles to their countries.
    NOTE: in this pilot roles are enforced in the page; production must enforce them on the server. */
 const ROLE_DEFS=[["admin","Admin / Lead engineer","Everything, all countries"],["planner","Planner","PM plans, work instructions, asset records, create and assign work orders"],["approver","Approver / Manager","Approves purchase requests and posts stock take adjustments"],["technician","Technician","Works on work orders assigned to them, reports breakdowns"],["storekeeper","Store keeper","Stock, receiving, stock takes, faulty parts and write-offs"],["operations","Operations team lead","Team leaders and above in operations: raise tickets for machine problems and confirm fixes"],["viewer","Viewer","Read only"]];
-const PERM={ settings:[], structure:[], assetEdit:["planner"], pmEdit:["planner"], wiEdit:["planner"], woCreate:["planner","technician"], woCreateAny:["planner"], woAssign:["planner"], woWorkAny:["planner"],
+const PERM={ settings:[], structure:[], assetEdit:["planner"], pmEdit:["planner"], wiEdit:["planner"], wiDraft:["planner","technician"],woCreate:["planner","technician"], woCreateAny:["planner"], woAssign:["planner"], woWorkAny:["planner"],
   status:["planner","technician"], prRaise:["planner","approver","technician","storekeeper"], prApprove:["approver"], prOrder:["approver"], stock:["storekeeper"], stocktake:["storekeeper"], stocktakePost:["approver"], faulty:["planner","technician","storekeeper"], writeoff:["storekeeper"], metrics:["planner"], vendors:["planner","approver"], ticket:["operations","planner","technician","approver","storekeeper"], ticketTriage:["planner","technician"] };
-const PERM_LABEL={settings:"change settings and roles",structure:"add assets or change machine structure",assetEdit:"edit asset records",pmEdit:"create or change PM plans",wiEdit:"create or change work instructions",woCreate:"create work orders",woAssign:"assign work orders",status:"set machine status",prRaise:"raise purchase requests",prApprove:"approve purchase requests",stock:"manage stock",stocktake:"count stock in a stock take",stocktakePost:"post stock take adjustments",faulty:"mark parts faulty",writeoff:"repair or write off parts",metrics:"import metrics",vendors:"add or edit vendors",ticket:"raise tickets",ticketTriage:"review tickets"};
+const PERM_LABEL={settings:"change settings and roles",structure:"add assets or change machine structure",assetEdit:"edit asset records",pmEdit:"create or change PM plans",wiEdit:"create or change work instructions",wiDraft:"save completed work orders as work instruction drafts",woCreate:"create work orders",woAssign:"assign work orders",status:"set machine status",prRaise:"raise purchase requests",prApprove:"approve purchase requests",stock:"manage stock",stocktake:"count stock in a stock take",stocktakePost:"post stock take adjustments",faulty:"mark parts faulty",writeoff:"repair or write off parts",metrics:"import metrics",vendors:"add or edit vendors",ticket:"raise tickets",ticketTriage:"review tickets"};
 /* each signed-in person records themselves once a day so Admins can find them in People & roles */
 async function registerMe(){ if(!db||!ME||!CAN_WRITE) return; try{ let nm=NAMES[ME]; if(!nm&&user&&user.profiles){ const ps=await user.profiles([ME]); nm=ps&&ps[ME]&&ps[ME].name; if(nm) NAMES[ME]=nm; }
   const ref=db.doc("members/"+ME); const cur=await ref.get(); const d=cur.exists?cur.data():null; if(d&&d.lastSeen===iso(today)&&!d.name) return;
@@ -1556,6 +1557,7 @@ function woDetail(id){
   <h3 style="margin-top:14px">Photos <span class="small muted" id="wphN">${(w.photos||[]).length?(w.photos.length+" photo"+(w.photos.length>1?"s":"")):""}</span></h3>
   <div class="photos" id="wph">${woPhotosHtml(w.photos,canWork)}</div>
   ${canWork?`<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><label class="btn sm" style="cursor:pointer"><span>📷 Add photos</span><input type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple id="wphIn" hidden></label><span class="small muted">Before and after shots, damage, readings. Each photo is saved as soon as it uploads.</span></div>`:""}
+  ${wiExportBlock(w,m)}
   <h3 style="margin-top:14px">Spare parts used</h3><div id="pl">${partsHtml()}</div>
   ${!canWork?"":!compatible.length?`<p class="small muted w" style="margin-top:6px">No spare parts are linked to ${esc(m.name)} yet, so there's nothing to pick here. Link parts to this machine in Machine status → ${esc(m.name)} → Asset details → Parts${can("stock")||can("assetEdit")?"":" (ask a planner or store keeper)"}.</p>`:`<div class="small muted w" style="margin-top:6px">Showing the ${compatible.length} part${compatible.length>1?"s":""} linked to ${esc(m.name)}</div><div class="row w" style="margin-top:4px;flex-wrap:wrap"><select name="part" style="flex:1 1 100%;min-width:0;max-width:100%">${compatible.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} (${qtyAt(p,ms)} at ${esc(ms)}, ${totalQty(p)} all sites)</option>`).join("")}</select><input type="number" name="pq" value="1" min="1" style="width:70px"><label class="row small" title="The part taken off the machine is kept for repair or write-off"><input type="checkbox" name="rf"> Old part kept as faulty</label><button class="btn sm" id="addP">Add part</button></div>
   <p class="muted small w">Parts are deducted from ${esc(ms)} stock when the work order is completed. Old parts marked “kept as faulty” go to ${esc(ms)} faulty stock, pending repair or write-off.</p>`}
@@ -3140,7 +3142,11 @@ const WI_ST_CLS = {Published:"s-good",Draft:"s-warn",Archived:"s-mute"};
 const WI = id => D.wis.find(x=>x.id===id);
 const wiAsset = wi => wi.allOfType ? `All ${wi.machineType||"?"} machines` : (M(wi.machineId) ? wi.machineId+" · "+M(wi.machineId).name : (wi.machineLabel||wi.machineId||"—"));
 const wiComp = wi => { if(!wi.component) return "Whole system"; const m=M(wi.machineId); return m?compLabel(m,wi.component):(wi.componentName||wi.component); };
-const wiVisible = wi => wi.status==="Published" || can("wiEdit");
+/* planners/admins edit any WI; whoever saved a draft from a completed work order (engineer or
+   technician) may keep editing it until a planner publishes it */
+const wiOwnDraft = wi => !!wi && wi.status==="Draft" && wi.createdBy===ME && can("wiDraft");
+const wiCanEdit = wi => can("wiEdit") || wiOwnDraft(wi);
+const wiVisible = wi => wi.status==="Published" || can("wiEdit") || wiOwnDraft(wi);
 const wiInScope = wi => { if(wi.allOfType) return !D.machines.length || siteMachines().some(m=>m.type===wi.machineType); const m=M(wi.machineId); return !m || inSite(m); };
 const wiPhotoCount = wi => (wi.steps||[]).reduce((a,s)=>a+(s.photos||[]).length,0);
 const wiStepsHtml = wi => `<ol class="wisteps">${(wi.steps||[]).map((s,i)=>`<li class="wistep"><span class="n">${i+1}</span><div class="b"><div class="tx">${esc(s.t)}</div>${(s.photos||[]).length?`<div class="photos">${s.photos.map((p,j)=>`<div class="ph"><a href="${esc(blobUrl(p))}" target="_blank" rel="noopener"><img src="${esc(blobUrl(p))}" alt="Step ${i+1} photo ${j+1}" loading="lazy"></a></div>`).join("")}</div>`:""}</div></li>`).join("")}</ol>`;
@@ -3157,9 +3163,44 @@ function wiWoBlock(w,m){ const l=wisForWO(w,m); if(!l.length) return "";
   return `<div class="wibox"><b>📘 Work instructions</b> <span class="small muted">· follow the standard procedure for this job</span><ul class="list" style="margin-top:4px">${(main.length?main:other).map(row).join("")}</ul>${main.length&&other.length?`<details><summary class="small">Other work instructions for this machine (${other.length})</summary><ul class="list">${other.map(row).join("")}</ul></details>`:""}</div>`; }
 document.addEventListener("click",e=>{ const a=e.target.closest&&e.target.closest("[data-wiopen]"); if(!a) return; e.preventDefault(); wiDetail(a.dataset.wiopen,a.dataset.wiback||null); });
 
+/* completed work order → work instruction draft. Tasks (or the notes, line by line) become the
+   steps; the work order's photos are copied as new files, so removing one from the draft never
+   touches the work order's record. */
+function wiExportBlock(w,m){ if(w.status!=="Completed"||!can("wiDraft",m&&m.country)) return "";
+  const prev=D.wis.filter(x=>x.sourceWo===w.id&&wiVisible(x));
+  return `<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 12px"><button class="btn sm" data-wiexport="${esc(w.id)}">📘 Save as work instruction draft</button><span class="small muted">${prev.length?`Already saved as ${prev.map(x=>`<a href="#" data-wiopen="${esc(x.id)}" data-wiback="${esc(w.id)}">${esc(x.id)}</a>`).join(", ")}.`:"Turns this job's tasks, notes and photos into a draft procedure for the work instruction library."}</span></div>`; }
+function wiStepsFromWO(w,m){
+  const tasks=normTasks(w.checklist).filter(c=>c&&String(c.t||"").trim()&&!c.skip);
+  const mods=new Set(tasks.map(c=>c.mod||"_"));
+  if(tasks.length) return tasks.map(c=>({t:(mods.size>1&&c.mod?modName(m,c.mod)+": ":"")+String(c.t).trim()+(c.det?"\n"+String(c.det).trim():""),photos:[]}));
+  const lines=String(w.notes||"").split(/\r?\n+/).map(s=>s.replace(/^\s*(?:[-*•]|\d+[.)])\s*/,"").trim()).filter(Boolean);
+  return lines.length?lines.map(t=>({t,photos:[]})):[{t:"",photos:[]}]; }
+async function exportWOtoWI(woId){
+  const w=D.wos.find(x=>x.id===woId); if(!w) return; const m=M(w.machineId)||{};
+  if(w.status!=="Completed"){ toast("Only completed work orders can be saved as work instructions"); return; }
+  if(!guard("wiDraft",m.country)) return;
+  if(!m.id){ toast("This work order's machine is no longer in NVAMP, so it can't become a work instruction"); return; }
+  const prev=D.wis.filter(x=>x.sourceWo===w.id);
+  if(prev.length&&!confirm(`${w.id} was already saved as ${prev.map(x=>x.id).join(", ")}. Save another draft?`)) return;
+  const steps=wiStepsFromWO(w,m);
+  const ph=(w.photos||[]).filter(p=>p&&p.file); let copied=0;
+  if(ph.length){ toast(`Copying ${ph.length} photo${ph.length>1?"s":""} from ${w.id}…`); const into=steps[steps.length-1];
+    for(const p of ph){ try{ const r=await fetch(blobUrl(p)); if(!r.ok) continue; const b=await r.blob();
+      const up=await uploadFile(new File([b],(p.caption||"photo")+"."+((b.type.split("/")[1]||"jpg").replace("jpeg","jpg")),{type:b.type||"image/jpeg"}));
+      if(up){ into.photos.push({file:up.id,caption:p.caption||""}); copied++; } }catch(_){} } }
+  const now=new Date().toISOString(), comp=w.component||((w.modules||[]).length===1?w.modules[0]:null);
+  const desc=[w.notes&&normTasks(w.checklist).length?String(w.notes).trim():"", `Drafted from ${w.id} (${w.type==="PM"?"preventive":"corrective"}, completed ${fmtD(w.completed)}). Review the steps, add safety notes, then publish.`].filter(Boolean).join("\n\n");
+  const id=genId("WI");
+  const data={title:w.title||("Procedure from "+w.id),kind:w.type==="PM"?"PM":"CM",machineId:m.id,machineType:m.type||"",machineLabel:m.id+" · "+m.name,country:m.country||countryOfSite(m.site),allOfType:false,
+    component:comp,componentName:comp?compLabel(m,comp):null,description:desc,safety:"",steps,status:"Draft",rev:0,sourceWo:w.id,createdAt:now,createdBy:ME,updatedAt:now,updatedBy:ME};
+  if(!await save([setDoc("wis/"+id,data)],`${id} drafted from ${w.id}`+(ph.length?` · ${copied} of ${ph.length} photo${ph.length>1?"s":""} copied`:""))) return;
+  closeModal(); for(let i=0;i<30&&!WI(id);i++) await new Promise(r=>setTimeout(r,100)); wiForm(id); }
+document.addEventListener("click",e=>{ const b=e.target.closest&&e.target.closest("[data-wiexport]"); if(!b||b.disabled) return; e.preventDefault();
+  b.disabled=true; const t=b.textContent; b.textContent="Saving draft…"; exportWOtoWI(b.dataset.wiexport).finally(()=>{ b.disabled=false; b.textContent=t; }); });
+
 function vWI(el){
-  const f=vWI.f||(vWI.f={q:"",kind:"All types",status:"Active",atype:"All asset types"}); const ed=can("wiEdit");
-  const st=ed?f.status:"Published";
+  const f=vWI.f||(vWI.f={q:"",kind:"All types",status:"Active",atype:"All asset types"}); const ed=can("wiEdit"), dr=ed||can("wiDraft");
+  const st=ed?f.status:dr?(["Active","Published","Draft"].includes(f.status)?f.status:"Active"):"Published";
   const scoped=D.wis.filter(wi=>wiVisible(wi)&&wiInScope(wi));
   const types=[...new Set(D.machines.filter(isLive).map(m=>m.type).filter(Boolean))].sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b));
   const typeOf=wi=>wi.allOfType?wi.machineType:((M(wi.machineId)||{}).type||wi.machineType);
@@ -3171,11 +3212,11 @@ function vWI(el){
   el.innerHTML=`<div class="head"><div><h2>Work instructions</h2><p>The one source of truth for how each preventive and corrective job is done. Published instructions show on matching work orders, so technicians always follow the latest revision.</p></div>
   <div class="row"><button class="btn primary w" id="nwi" data-perm="wiEdit">+ New work instruction</button></div></div>
   <div class="grid tiles"><div class="card tile"><div class="lbl">Published</div><div class="val">${pub.length}</div><div class="note">${pub.filter(wi=>wi.kind!=="CM").length} preventive · ${pub.filter(wi=>wi.kind!=="PM").length} corrective</div></div>
-  ${ed?`<div class="card tile click" id="tdr"><div class="lbl">Drafts</div><div class="val">${scoped.filter(wi=>wi.status==="Draft").length}</div><div class="note">not yet visible to technicians</div></div>`:""}
+  ${dr?`<div class="card tile click" id="tdr"><div class="lbl">${ed?"Drafts":"My drafts"}</div><div class="val">${scoped.filter(wi=>wi.status==="Draft").length}</div><div class="note">${ed?`${scoped.filter(wi=>wi.status==="Draft"&&wi.sourceWo).length} from completed work orders · not yet visible to technicians`:"waiting for a planner to publish"}</div></div>`:""}
   <div class="card tile"><div class="lbl">Machines covered</div><div class="val">${covered.length}<span class="small muted"> / ${live.length}</span></div><div class="note">with at least one published WI</div></div></div>
-  <div class="filters"><input data-f="q" placeholder="Search title, asset, step…" value="${esc(f.q)}" style="min-width:240px"><select data-f="kind">${opts(["All types","PM","CM"],f.kind)}</select><select data-f="atype">${opts(["All asset types",...types],f.atype)}</select>${ed?`<select data-f="status">${opts(["Active","Published","Draft","Archived","All"],f.status)}</select>`:""}<span class="small muted">${list.length} shown</span></div>
+  <div class="filters"><input data-f="q" placeholder="Search title, asset, step…" value="${esc(f.q)}" style="min-width:240px"><select data-f="kind">${opts(["All types","PM","CM"],f.kind)}</select><select data-f="atype">${opts(["All asset types",...types],f.atype)}</select>${dr?`<select data-f="status">${opts(ed?["Active","Published","Draft","Archived","All"]:["Active","Published","Draft"],st)}</select>`:""}<span class="small muted">${list.length} shown</span></div>
   <div class="card"><div class="tablewrap"><table><tr><th>Work instruction</th><th>Asset</th><th>Sub-module / component</th><th>Type</th><th class="num">Steps</th><th>Rev</th><th>Status</th><th>Updated</th></tr>
-  ${list.map(wi=>`<tr class="click" data-wi="${esc(wi.id)}"><td><b>${esc(wi.title)}</b><br><span class="small muted">${esc(wi.id)}</span></td><td>${esc(wiAsset(wi))}</td><td>${esc(wiComp(wi))}</td><td>${esc(wiKindLabel(wi.kind))}</td>
+  ${list.map(wi=>`<tr class="click" data-wi="${esc(wi.id)}"><td><b>${esc(wi.title)}</b><br><span class="small muted">${esc(wi.id)}${wi.sourceWo?" · from "+esc(wi.sourceWo):""}</span></td><td>${esc(wiAsset(wi))}</td><td>${esc(wiComp(wi))}</td><td>${esc(wiKindLabel(wi.kind))}</td>
     <td class="num">${(wi.steps||[]).length}${wiPhotoCount(wi)?` <span class="small muted" title="Photos">📷${wiPhotoCount(wi)}</span>`:""}</td><td>${wi.rev?wi.rev:'<span class="muted">—</span>'}</td><td>${pill(WI_ST_CLS[wi.status]||"s-mute",wi.status||"Draft")}</td><td class="small">${fmtD(String(wi.updatedAt||wi.createdAt||"").slice(0,10))}<br><span class="muted">${esc(nameOf(wi.updatedBy||wi.createdBy,""))}</span></td></tr>`).join("")}</table>
   ${list.length?"":`<div class="empty">${CONN==="connecting"?"Loading…":scoped.length?"No work instructions match":ed?"No work instructions yet. Use + New work instruction to write the first one.":"No published work instructions yet."}</div>`}</div></div>`;
   el.querySelectorAll("[data-f]").forEach(i=>i.addEventListener(i.tagName==="INPUT"?"input":"change",()=>{ f[i.dataset.f]=i.value; render(); }));
@@ -3190,21 +3231,22 @@ function wiDetail(id,backWo){
   modal(`<h3>${esc(wi.title)}</h3>
   <p class="small muted" style="margin-top:-6px">${esc(wi.id)} · ${pill(WI_ST_CLS[wi.status]||"s-mute",wi.status||"Draft")} ${wi.rev?`<b>Rev ${wi.rev}</b>`:"Not published yet"}</p>
   <div class="kvgrid"><div>Asset</div><div>${esc(wiAsset(wi))}${wi.allOfType&&M(wi.machineId)?` <span class="small muted">· written on ${esc(wi.machineId)}</span>`:""}</div><div>Sub-module / component</div><div>${esc(wiComp(wi))}</div><div>Type</div><div>${esc(wiKindLabel(wi.kind))}</div>
-  <div>Last updated</div><div>${fmtT(wi.updatedAt||wi.createdAt)} by ${esc(nameOf(wi.updatedBy||wi.createdBy))}</div></div>
+  <div>Last updated</div><div>${fmtT(wi.updatedAt||wi.createdAt)} by ${esc(nameOf(wi.updatedBy||wi.createdBy))}</div>${wi.sourceWo?`<div>Drafted from</div><div>${D.wos.some(x=>x.id===wi.sourceWo)?`<a href="#" id="srcWo">${esc(wi.sourceWo)}</a>`:esc(wi.sourceWo)} <span class="small muted">· completed work order</span></div>`:""}</div>
   <h3 style="margin-top:10px">Description of job</h3><div class="tx" style="white-space:pre-wrap">${esc(wi.description)}</div>
   ${wi.safety?`<div class="wisafe"><b>⚠️ Safety &amp; precautions</b><div style="white-space:pre-wrap">${esc(wi.safety)}</div></div>`:""}
   <h3 style="margin-top:14px">Procedure <span class="small muted">${(wi.steps||[]).length} steps</span></h3>${wiStepsHtml(wi)}
   ${hist.length?`<details style="margin-top:10px"><summary class="small">Revision history (${hist.length})</summary><ul class="list small">${hist.map(h=>`<li><span><b>Rev ${h.rev}</b> · ${fmtT(h.at)} · ${esc(nameOf(h.by))}${h.note?" — "+esc(h.note):""}</span></li>`).join("")}</ul></details>`:""}
-  <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap">${backWo?`<button class="btn" id="bk">← Back to ${esc(backWo)}</button>`:""}<button class="btn w" id="dup" data-perm="wiEdit">Duplicate as new</button><button class="btn w" id="ed" data-perm="wiEdit">Edit</button><button class="btn primary" data-close>Close</button></div>`, md=>{
+  <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap">${backWo?`<button class="btn" id="bk">← Back to ${esc(backWo)}</button>`:""}<button class="btn w" id="dup" data-perm="wiEdit">Duplicate as new</button>${wiCanEdit(wi)?`<button class="btn w" id="ed">Edit</button>`:""}<button class="btn primary" data-close>Close</button></div>`, md=>{
     const bk=md.querySelector("#bk"); if(bk) bk.onclick=()=>woDetail(backWo);
-    md.querySelector("#ed").onclick=()=>wiForm(wi.id);
+    const sw=md.querySelector("#srcWo"); if(sw) sw.onclick=ev=>{ ev.preventDefault(); woDetail(wi.sourceWo); };
+    const ed=md.querySelector("#ed"); if(ed) ed.onclick=()=>wiForm(wi.id);
     md.querySelector("#dup").onclick=()=>{ const c=JSON.parse(JSON.stringify(wi)); ["id","rev","history","createdAt","createdBy","updatedAt","updatedBy"].forEach(k=>delete c[k]);
-      c.status="Draft"; c.title=wi.title+" (copy)"; (c.steps||[]).forEach(s=>s.photos=[]); c._from=wi.id; wiForm(null,c); };
+      delete c.sourceWo; c.status="Draft"; c.title=wi.title+" (copy)"; (c.steps||[]).forEach(s=>s.photos=[]); c._from=wi.id; wiForm(null,c); };
   });
 }
 
 function wiForm(id,pre){
-  const e=id?WI(id):null; if(id&&!e) return; if(!guard("wiEdit")) return;
+  const e=id?WI(id):null; if(id&&!e) return; if(!(e&&wiOwnDraft(e))&&!guard("wiEdit")) return; const pub=can("wiEdit");
   const o=e?JSON.parse(JSON.stringify(e)):Object.assign({kind:"PM",status:"Draft",allOfType:false,steps:[]},pre||{});
   o.steps=(o.steps||[]).map(s=>({t:s.t||"",photos:(s.photos||[]).filter(p=>p&&p.file)})); if(!o.steps.length) o.steps=[{t:"",photos:[]},{t:"",photos:[]},{t:"",photos:[]}];
   const orig=new Set(((e&&e.steps)||[]).flatMap(s=>(s.photos||[]).map(p=>p.file))); const fresh=new Set();
@@ -3212,7 +3254,7 @@ function wiForm(id,pre){
   const byType={}; ms.forEach(m=>(byType[m.type||"Other"]=byType[m.type||"Other"]||[]).push(m));
   const assetOpts=`<option value="">Choose an asset…</option>`+Object.entries(byType).map(([t,l])=>`<optgroup label="${esc(t)}">${l.map(m=>`<option value="${esc(m.id)}" ${m.id===o.machineId?"selected":""}>${esc(m.id+" · "+m.name+(m.site?" ("+m.site+")":""))}</option>`).join("")}</optgroup>`).join("");
   modal(`<h3>${e?"Edit "+esc(e.id):"New work instruction"}</h3>
-  <p class="small muted" style="margin-top:-6px">${e&&e.status==="Published"?`Saving changes to this published instruction makes it <b>Rev ${(e.rev||1)+1}</b>.`:o._from?`Copied from ${esc(o._from)}. Step text is copied; add photos for this asset.`:"Fill in the template below. Save as Draft while you write it; Publish when it's ready for technicians."}</p>
+  <p class="small muted" style="margin-top:-6px">${e&&e.status==="Published"?`Saving changes to this published instruction makes it <b>Rev ${(e.rev||1)+1}</b>.`:e&&e.sourceWo&&e.status==="Draft"?`Drafted from ${esc(e.sourceWo)}. Turn the job's record into a procedure anyone can follow: reword the steps, add any missing ones, and move each photo to the step it shows.${pub?"":" A planner or engineer reviews and publishes it."}`:o._from?`Copied from ${esc(o._from)}. Step text is copied; add photos for this asset.`:"Fill in the template below. Save as Draft while you write it; Publish when it's ready for technicians."}</p>
   <div class="form wiedit">
   <label class="full">Title<input name="title" maxlength="140" placeholder="e.g. Replace induction belt" value="${esc(o.title||"")}"></label>
   <label>1. Asset<select name="machineId">${assetOpts}</select></label>
@@ -3225,7 +3267,7 @@ function wiForm(id,pre){
   <ol class="wisteps" id="wiSteps"></ol>
   <button class="btn sm" id="addSt" type="button">+ Add step</button>
   <div class="form" style="margin-top:14px">
-  <label>Status<select name="status">${opts(["Draft","Published","Archived"],o.status||"Draft")}</select></label>
+  <label>Status<select name="status">${opts(pub?["Draft","Published","Archived"]:["Draft"],o.status||"Draft")}</select>${pub?"":`<span class="small muted">Only planners and engineers can publish.</span>`}</label>
   <label id="noteL">What changed <span class="small muted">(revision note)</span><input name="note" maxlength="200" placeholder="e.g. Added torque values to step 4"></label></div>
   <div class="row" style="justify-content:space-between;gap:8px;margin-top:14px;flex-wrap:wrap"><div>${e&&e.status!=="Published"?`<button class="btn danger" id="del">Delete</button>`:""}</div>
   <div class="row" style="gap:8px"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="sv">Save</button></div></div>`, md=>{
@@ -3235,13 +3277,14 @@ function wiForm(id,pre){
     const noteVis=()=>{ md.querySelector("#noteL").style.visibility=e&&(e.status==="Published"||val(md,"status")==="Published")?"visible":"hidden"; };
     const draw=()=>{ host.innerHTML=o.steps.map((s,i)=>`<li class="wistep"><span class="n">${i+1}</span><div class="b">
       <textarea data-st="${i}" rows="2" placeholder="Step ${i+1}: what to do">${esc(s.t)}</textarea>
-      <div class="photos" style="margin:6px 0 4px">${s.photos.map((p,j)=>`<div class="ph"><a href="${esc(blobUrl(p))}" target="_blank" rel="noopener"><img src="${esc(blobUrl(p))}" alt="Step ${i+1} photo ${j+1}"></a><button type="button" class="x" data-rmsp="${i}:${j}" title="Remove photo">✕</button></div>`).join("")}</div>
+      <div class="photos" style="margin:6px 0 4px">${s.photos.map((p,j)=>`<div class="ph"><a href="${esc(blobUrl(p))}" target="_blank" rel="noopener"><img src="${esc(blobUrl(p))}" alt="Step ${i+1} photo ${j+1}"></a><button type="button" class="x" data-rmsp="${i}:${j}" title="Remove photo">✕</button>${o.steps.length>1?`<span class="mvp">${i?`<button type="button" data-mvp="${i}:${j}:-1" title="Move to step ${i}">↑</button>`:""}${i<o.steps.length-1?`<button type="button" data-mvp="${i}:${j}:1" title="Move to step ${i+2}">↓</button>`:""}</span>`:""}</div>`).join("")}</div>
       <div class="row" style="gap:6px;flex-wrap:wrap"><label class="btn sm" style="cursor:pointer"><span>📷 Add photo</span><input type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple data-spin="${i}" hidden></label>
       <button type="button" class="btn sm" data-mv="${i}:-1" ${i?"":"disabled"} title="Move up">↑</button><button type="button" class="btn sm" data-mv="${i}:1" ${i<o.steps.length-1?"":"disabled"} title="Move down">↓</button>
       <button type="button" class="btn sm danger" data-rms="${i}" ${o.steps.length>1?"":"disabled"} title="Remove step">Remove step</button><span class="small muted">optional photo</span></div></div></li>`).join("");
       host.querySelectorAll("[data-mv]").forEach(b=>b.onclick=()=>{ sync(); const [i,d]=b.dataset.mv.split(":").map(Number); const t=o.steps[i]; o.steps[i]=o.steps[i+d]; o.steps[i+d]=t; draw(); });
       host.querySelectorAll("[data-rms]").forEach(b=>b.onclick=()=>{ sync(); const i=+b.dataset.rms; if((o.steps[i].t||o.steps[i].photos.length)&&!confirm("Remove step "+(i+1)+"?")) return; o.steps.splice(i,1); draw(); });
       host.querySelectorAll("[data-rmsp]").forEach(b=>b.onclick=()=>{ sync(); const [i,j]=b.dataset.rmsp.split(":").map(Number); o.steps[i].photos.splice(j,1); draw(); });
+      host.querySelectorAll("[data-mvp]").forEach(b=>b.onclick=()=>{ sync(); const [i,j,d]=b.dataset.mvp.split(":").map(Number); const [p]=o.steps[i].photos.splice(j,1); o.steps[i+d].photos.push(p); draw(); });
       host.querySelectorAll("[data-spin]").forEach(inp=>inp.onchange=async()=>{ sync(); const i=+inp.dataset.spin; const files=[...inp.files]; inp.value=""; if(!files.length) return;
         const lab=inp.closest("label").firstElementChild; let k=0;
         for(const fl of files){ lab.textContent=`Uploading ${++k} of ${files.length}…`; const r=await uploadFile(await shrinkPhoto(fl)); if(!r) continue; fresh.add(r.id); o.steps[i].photos.push({file:r.id,caption:(fl.name||"Photo").replace(/\.[^.]+$/,"")}); }
