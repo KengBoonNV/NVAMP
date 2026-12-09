@@ -411,7 +411,11 @@ async def get_blob(asset_id: str, v: Viewer = Depends(current_viewer)):
     if not meta:
         raise HTTPException(404, "not found")
     data = await _blob_get(asset_id)
+    from urllib.parse import quote
+    name = re.sub(r"[^\w.\- ()]", "_", meta.get("filename") or "")[:200]
     return Response(data, media_type=meta["content_type"], headers={
+        # open in the browser, but save under the uploaded file's own name
+        **({"Content-Disposition": "inline; filename*=UTF-8''" + quote(name)} if name else {}),
         "Cache-Control": "private, max-age=86400, immutable",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
@@ -435,7 +439,7 @@ async def delete_blob(asset_id: str, v: Viewer = Depends(current_viewer)):
 
 BACKUP_COLLECTIONS = {"settings", "machines", "workorders", "pmplans", "parts", "prs", "partlog",
                       "approvals", "vendors", "stocktakes", "tickets", "events", "members",
-                      "metrics", "opsdw", "opssort", "opssortq", "opsch", "syslog", "wis"}
+                      "metrics", "opsdw", "opssort", "opssortq", "opsch", "mxlib", "syslog", "wis"}
 
 
 @app.post("/api/admin/import", response_model=ImportOut)
