@@ -2942,7 +2942,7 @@ function vOpsCH(el,f,head,bind0){
     <p class="small muted">Every inducted parcel ends with one status. Sort rate = "Sorted to its destination chute". Bars compare the unsorted statuses with each other.</p></div>
   <div class="grid two" style="margin-top:12px"><div class="card" style="min-width:0"><h3>Hub inbound upload</h3><div class="tablewrap"><table><tr><th>Result</th><th class="num">Parcels</th><th class="num">% of inducted</th></tr>${upRows(S.hub,"PARCEL_INFO_UPLOADED","PARCEL_INFO_NO_READ")}</table></div></div>
     <div class="card" style="min-width:0"><h3>Image upload</h3><div class="tablewrap"><table><tr><th>Result</th><th class="num">Parcels</th><th class="num">% of inducted</th></tr>${upRows(S.img,"IMG_UPLOADED","IMG_NO_READ")}</table></div></div></div>
-  ${single?`<div class="card" style="margin-top:12px"><h3>Inducted per 15 minutes</h3><div id="chQ"></div></div>`:""}
+  ${single?`<div class="card" style="margin-top:12px"><h3>Inducted per hour</h3><div id="chQ"></div></div>`:""}
   ${hourRows.length>1?`<div class="card" style="margin-top:12px"><h3>Read &amp; sort rate by hour</h3><div id="chH"></div></div>`:""}
   ${dayRows.length>1?`<div class="card" style="margin-top:12px"><h3>Read &amp; sort rate by shift date</h3><div id="chD"></div></div>`:""}
   ${cur.length>1?`<div class="card" style="margin-top:12px"><h3>By shift</h3><div class="tablewrap"><table><tr><th>Shift date</th><th>Shift</th><th class="num">Inducted</th><th class="num">Read rate</th><th class="num">Sort rate</th><th class="num">Reject rate</th><th class="num">Hub upload</th><th class="num">Dim default</th></tr>
@@ -2956,7 +2956,8 @@ function vOpsCH(el,f,head,bind0){
   const mm=el.querySelector("#chM"); if(mm) mm.onchange=()=>{ f.chM=mm.value; render(); };
   const lsS=el.querySelector("#chLs"); if(lsS) lsS.onchange=()=>{ f.chLs=lsS.value; render(); };
   const tg=el.querySelector("#opsTgt"); if(tg) tg.onclick=opsTargetsForm;
-  if(single&&el.querySelector("#chQ")){ const a=chMs(qKeys[0]+":00"), b=chMs(qKeys[qKeys.length-1]+":00"); const data=[]; for(let t=a;t<=b;t+=9e5){ const k=new Date(t).toISOString().slice(0,16); const v=S.q[k]; data.push({label:k.slice(11,16),tip:showT(k)+"–"+new Date(t+9e5).toISOString().slice(11,16),v:v?v.n:0}); } volBars(el.querySelector("#chQ"),data,"parcels"); }
+  if(single&&el.querySelector("#chQ")){ const hn={}; qKeys.forEach(k=>{ const h=k.slice(0,13); hn[h]=(hn[h]||0)+S.q[k].n; }); const a=chMs(qKeys[0].slice(0,13)+":00:00"), b=chMs(qKeys[qKeys.length-1].slice(0,13)+":00:00"); const data=[];
+    for(let t=a;t<=b;t+=36e5){ const k=new Date(t).toISOString().slice(0,13); data.push({label:k.slice(11,13)+":00",tip:showT(k+":00")+"–"+new Date(t+36e5).toISOString().slice(11,16),v:hn[k]||0}); } volBars(el.querySelector("#chQ"),data,"parcels"); }
   if(el.querySelector("#chH")) pctLines(el.querySelector("#chH"),hourRows,[{k:"read",name:"Read rate",c:"var(--series-1)"},{k:"sort",name:"Sort rate",c:"var(--series-2)"}],null,x=>x.slice(11,16),x=>showT(x)+"–"+String((+x.slice(11,13)+1)%24).padStart(2,"0")+":00");
   if(el.querySelector("#chD")) pctLines(el.querySelector("#chD"),dayRows,[{k:"read",name:"Read rate",c:"var(--series-1)"},{k:"sort",name:"Sort rate",c:"var(--series-2)"}],null);
   const csv=el.querySelector("#chCsv"); if(csv) csv.onclick=()=>{ const rows=[["Machine","Shift date","Shift start","Shift end","Station","Inducted","Read","Read rate %","Sorted","Sort rate %","Rejected","Reject rate %","Product missing","Dim default","Dim default %","Hub upload OK","Hub upload %","Image upload OK","Image upload %","Re-inducted"]];
