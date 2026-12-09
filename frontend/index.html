@@ -13,7 +13,7 @@
   --accent:#2a78d6; --accent-ink:#ffffff;
   --good:#0ca30c; --warning:#fab219; --serious:#ec835a; --critical:#d03b3b; --info:#2a78d6;
   --good-ink:#006300; --warn-ink:#8a5a00; --serious-ink:#a1461f; --critical-ink:#b02a2a;
-  --series-1:#2a78d6; --series-2:#d9730d;
+  --series-1:#2a78d6; --series-2:#d9730d; --series-3:#7a4fd1;
   --shadow:0 1px 2px rgba(0,0,0,.05);
 }
 @media (prefers-color-scheme: dark){
@@ -23,7 +23,7 @@
     --text:#f0efec; --text-2:#c3c2b7; --muted:#9a998f;
     --accent:#3987e5;
     --good-ink:#4cc94c; --warn-ink:#fab219; --serious-ink:#ec835a; --critical-ink:#e66767;
-    --series-1:#3987e5; --series-2:#f09a45;
+    --series-1:#3987e5; --series-2:#f09a45; --series-3:#a585f0;
     --shadow:none;
   }
 }
@@ -2468,10 +2468,48 @@ const normDev = s => String(s||"").trim().toUpperCase();
 function matchMachine(dev){ const d=normDev(dev); if(!d) return [null,""];
   let m=D.machines.find(x=>normDev(x.id)===d); if(m) return [m,"same ID"];
   m=D.machines.find(x=>(x.extIds||[]).map(normDev).includes(d)); if(m) return [m,"saved link"];
+  const live=D.machines.filter(isLive);
+  /* Metabase may add the operator's name after the machine ID: PH-GMA-DWS-WH_CLB-06-SR-MARGIE */
+  m=live.filter(x=>d.startsWith(normDev(x.id)+"-")); if(m.length===1) return [m[0],"ID + name"];
   const p=d.split("-"); if(p.length>3){ const tail=p.slice(2).join("-"); const c=D.machines.filter(x=>{ const q=normDev(x.id).split("-"); return q[0]===p[0]&&q.slice(2).join("-")===tail; }); if(c.length===1) return [c[0],"name pattern"]; }
+  /* region spelt differently (MY-Klang_Valley-DWS-MM_MM-05-SR = MY-KV-DWS-MM-05-SR): match country, type, hub and number */
+  const k=dwsKey(d); if(k){ const c=live.filter(x=>dwsKey(x.id)===k); if(c.length===1) return [c[0],"country, type, hub & no."]; }
   return [null,""]; }
+function dwsKey(id){ const p=normDev(id).split("-"); const i=p.findIndex(x=>/^B?DWS$/.test(x)); if(i<1||i+2>=p.length) return "";
+  const hub=p[i+1].split("_").pop().replace(/\d+$/,""), num=/^\d+/.exec(p[i+2]); return hub&&num?[p[0],p[i],hub,+num[0]].join("|"):""; }
+/* country of a DWS record: the device ID's prefix (PH-…, MY-…), else the machine's country */
+const devCountry = (dev,mid) => { const c=/^([A-Z]{2})-/.exec(normDev(dev)); return c?c[1]:countryOfMachine(mid); };
+/* Metabase DWS scan export: one row per scan. Streams the CSV so a 50+ MB day doesn't build a giant table. */
+function eachCsvRow(text,cb){ let row=[], cur="", q=false; const L=text.length; for(let i=0;i<L;i++){ const ch=text.charCodeAt(i);
+    if(q){ if(ch===34){ if(text.charCodeAt(i+1)===34){ cur+='"'; i++; } else q=false; } else { const j=text.indexOf('"',i); if(j<0){ cur+=text.slice(i); i=L; } else { cur+=text.slice(i,j); i=j-1; } } }
+    else if(ch===34) q=true; else if(ch===44){ row.push(cur); cur=""; } else if(ch===10||ch===13){ if(ch===13&&text.charCodeAt(i+1)===10) i++; row.push(cur); if(row.length>1||row[0]!=="") cb(row); row=[]; cur=""; }
+    else { let j=i; while(j<L){ const c=text.charCodeAt(j); if(c===44||c===10||c===13||c===34) break; j++; } cur+=text.slice(i,j); i=j-1; } }
+  if(cur!==""||row.length){ row.push(cur); cb(row); } }
+const MB_MONTHS={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+function scanDT(v){ if(v==null||v==="") return null; if(typeof v==="number"){ const s=new Date(Date.UTC(1899,11,30)+Math.round(v*864e5)).toISOString(); return [s.slice(0,10),+s.slice(11,13)]; }
+  const t=String(v).trim(); let m=/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):\d{2})?/.exec(t); if(m) return [`${m[1]}-${m[2]}-${m[3]}`,m[4]!=null?+m[4]:null];
+  m=/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})(?:,? (\d{1,2}):(\d{2})(?:\s*([AP]M))?)?/i.exec(t); if(m&&MB_MONTHS[m[1].toLowerCase()]){ let h=m[4]!=null?+m[4]:null; if(h!=null&&m[6]){ const pm=/p/i.test(m[6]); h=h%12+(pm?12:0); } return [`${m[3]}-${String(MB_MONTHS[m[1].toLowerCase()]).padStart(2,"0")}-${m[2].padStart(2,"0")}`,h]; }
+  const d=anyDateToIso(t); return d?[d,null]:null; }
+const isDwsScanHeader = h => { const s=h.map(x=>String(x||"").replace(/^﻿/,"").trim().toLowerCase()); return s.includes("device")&&s.includes("raw weight")&&s.includes("scan datetime"); };
+/* totals per device per day: scans, dim default (raw L/W/H 0 or blank), weight default (raw weight 0 or blank),
+   machine image captured, rescans (Latest Scan Flag 0: the parcel was scanned again later) and scans per hour */
+function dwsScanAgg(feed){ let H=null, c={}; const out={}, ctry={}; let rows=0, bad=0, tMin="", tMax="";
+  const zero=v=>{ if(v==null||v==="") return true; const n=Number(String(v).replace(/,/g,"")); return !isFinite(n)||n===0; };
+  feed(r=>{ if(!H){ H=r.map(x=>String(x||"").replace(/^﻿/,"").trim().toLowerCase()); const ix=n=>H.indexOf(n);
+      c={dev:ix("device"),w:ix("raw weight"),l:ix("raw length"),wd:ix("raw width"),h:ix("raw height"),t:ix("scan datetime"),lat:ix("latest scan flag"),img:ix("machine image flag"),tid:ix("tracking id")};
+      const miss=[["dev","Device"],["w","Raw Weight"],["l","Raw Length"],["wd","Raw Width"],["h","Raw Height"],["t","Scan Datetime"]].filter(([k])=>c[k]<0).map(x=>x[1]); if(miss.length) throw new Error("Missing column(s): "+miss.join(", ")); return; }
+    rows++; const dev=String(r[c.dev]||"").trim(), dt=scanDT(r[c.t]); if(!dev||!dt){ bad++; return; }
+    const [date,hr]=dt; const ts=date+" "+(hr==null?"":String(hr).padStart(2,"0")); if(!tMin||ts<tMin) tMin=ts; if(!tMax||ts>tMax) tMax=ts;
+    const k=dev+"\t"+date; const a=out[k]||(out[k]={dev,date,n:0,dd:0,wd:0,img:0,imgN:0,rs:0,h:new Array(24).fill(0)});
+    a.n++; if(zero(r[c.l])||zero(r[c.wd])||zero(r[c.h])) a.dd++; if(zero(r[c.w])) a.wd++;
+    if(c.img>=0){ const v=String(r[c.img]==null?"":r[c.img]).trim(); if(v!==""){ a.imgN++; if(v==="1"||v.toLowerCase()==="true") a.img++; } }
+    if(c.lat>=0){ const v=String(r[c.lat]==null?"":r[c.lat]).trim(); if(v==="0"||v.toLowerCase()==="false") a.rs++; }
+    if(hr!=null&&hr>=0&&hr<24) a.h[hr]++;
+    const cc=/^([A-Z]{2})-/.exec(dev.toUpperCase()); const cn=cc?cc[1]:"?"; ctry[cn]=(ctry[cn]||0)+1; });
+  if(!H) throw new Error("The file is empty");
+  return {recs:Object.values(out),rows,bad,tMin,tMax,ctry}; }
 function opsTargets(type){ const o=(D.settings&&D.settings.opsTargets)||{}; const g={dwsDimPct:o.dwsDimPct!=null?o.dwsDimPct:5,dwsWtPct:o.dwsWtPct!=null?o.dwsWtPct:5,dwsLowVol:o.dwsLowVol!=null?o.dwsLowVol:50}; const t=type&&o.byType&&o.byType[type]||{};
-  return {dwsDimPct:t.dim!=null?t.dim:g.dwsDimPct,dwsWtPct:t.wt!=null?t.wt:g.dwsWtPct,dwsLowVol:t.low!=null?t.low:g.dwsLowVol}; }
+  return {dwsDimPct:t.dim!=null?t.dim:g.dwsDimPct,dwsWtPct:t.wt!=null?t.wt:g.dwsWtPct,dwsLowVol:t.low!=null?t.low:g.dwsLowVol,dwsImgPct:t.img!=null?t.img:95,dwsRsPct:t.rs!=null?t.rs:10}; }
 function sortTargets(){ const o=((D.settings&&D.settings.opsTargets)||{}).sorter||{}; return {read:o.read!=null?o.read:97,sort:o.sort!=null?o.sort:90,dim:o.dim!=null?o.dim:1,wt:o.wt!=null?o.wt:5}; }
 const dwsTypes = () => [...new Set(D.machines.filter(m=>isLive(m)&&isDwsType(m.type)).map(m=>m.type))].sort((a,b)=>(/bulky|bdws/i.test(a))-(/bulky|bdws/i.test(b))||a.localeCompare(b));
 const RS_CODES={0:"Successful sort",1:"No sort info",3:"No read",4:"Multiple valid TID",5:"Missort",12:"Parcel lost track",14:"Chute full"};
@@ -2492,14 +2530,20 @@ function simbaAgg(rows){ const h=rows[0].map(x=>String(x||"").trim().toLowerCase
 function importMetabase(){ if(!guard("metrics")) return;
   let parsed=null;
   modal(`<h3>Import daily report</h3><p class="small">Upload a daily report as downloaded (.xlsx or .csv). NVAMP recognises the file type:</p>
-  <ul class="small" style="margin:4px 0 10px 18px;padding:0"><li><b>Metabase dim / weigh default</b> (Static DWS &amp; BDWS): columns <i>Device, Date, total_scans_by_device, weight_default, dim_default</i>.</li><li><b>SIMBA WMS SortedParcels</b>: one row per parcel, with <i>barcode, packageWeight/kg, packageLength/Width/Height, resultStatus, packetOnTime</i>. NVAMP totals it per day.</li></ul>
+  <ul class="small" style="margin:4px 0 10px 18px;padding:0"><li><b>Metabase DWS scans</b> (Static DWS &amp; BDWS, one row per scan): columns <i>Device, Raw Weight, Raw Length/Width/Height, Scan Datetime, Latest Scan Flag, Machine Image Flag</i>. NVAMP totals it per machine, day and hour; the file itself isn't stored.</li><li><b>Metabase dim / weigh default</b> (older daily summary): columns <i>Device, Date, total_scans_by_device, weight_default, dim_default</i>.</li><li><b>SIMBA WMS SortedParcels</b>: one row per parcel, with <i>barcode, packageWeight/kg, packageLength/Width/Height, resultStatus, packetOnTime</i>. NVAMP totals it per day.</li></ul>
   <p class="small muted">Percentages are recalculated from the counts. Importing the same day again replaces that day's figures.</p>
   <div class="form"><label class="full">Report file <span class="dzhint">choose, or drag the file into this window</span><input type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" id="mbFile"></label></div>
   <div id="mbPrev"></div>
   <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok" disabled>Import</button></div>`,md=>{
     md.classList.add("wide"); const prev=md.querySelector("#mbPrev"), ok=md.querySelector("#ok");
     md.querySelector("#mbFile").onchange=async e=>{ const fl=e.target.files[0]; if(!fl) return; prev.innerHTML=`<p class="small muted">Reading ${esc(fl.name)}…</p>`; ok.disabled=true;
-      try{ const rows=/\.csv$/i.test(fl.name)?readCsvRows(await fl.text()):await readXlsxRows(fl);
+      try{ await new Promise(r=>setTimeout(r,30)); let rows=null, scan=null;
+        if(/\.csv$/i.test(fl.name)){ const text=await fl.text(); const nl=text.search(/\r?\n/); const first=[]; eachCsvRow(text.slice(0,nl<0?text.length:nl)+"\n",r=>first.push(r));
+          if(first[0]&&isDwsScanHeader(first[0])) scan=dwsScanAgg(cb=>eachCsvRow(text,cb)); else rows=readCsvRows(text); }
+        else { rows=await readXlsxRows(fl); if(rows.length&&isDwsScanHeader(rows[0])){ const rr=rows; scan=dwsScanAgg(cb=>rr.forEach(r=>cb(r.map(v=>v==null?"":v)))); rows=null; } }
+        if(scan){ if(!scan.recs.length) throw new Error("No usable scan rows found");
+          const dts=[...new Set(scan.recs.map(r=>r.date))].sort();
+          return dwsPreview(scan.recs,scan.bad,`<b>Metabase DWS scans</b> · ${scan.rows.toLocaleString()} scans · ${dts.length===1?fmtD(dts[0]):fmtD(dts[0])+" – "+fmtD(dts[dts.length-1])} · ${Object.entries(scan.ctry).sort((a,b)=>b[1]-a[1]).map(([c,n])=>`${esc(c)} ${n.toLocaleString()}`).join(" · ")}`,true); }
         if(rows.length<2) throw new Error("The file has no data rows");
         if(rows[0].some(x=>String(x||"").trim().toLowerCase()==="resultstatus")){ const ag=simbaAgg(rows); const ds=Object.keys(ag.days).sort(); if(!ds.length) throw new Error("No usable parcel rows found");
           const cands=D.machines.filter(m=>isLive(m)&&/simba/i.test(m.id+" "+m.name)).sort((a,b)=>(inCountry(countryOfMachine(b.id))-inCountry(countryOfMachine(a.id)))||a.id.localeCompare(b.id));
@@ -2517,16 +2561,22 @@ function importMetabase(){ if(!guard("metrics")) return;
         const recs=[]; let bad=0; rows.slice(1).forEach(r=>{ const dev=String(r[cD]||"").trim(), date=anyDateToIso(r[cT]); const num=v=>{ const x=Number(String(v==null?"":v).replace(/,/g,"")); return isFinite(x)?x:NaN; }; const n=num(r[cN]), wd=num(r[cW]), dd=num(r[cM]);
           if(!dev||!date||!isFinite(n)){ bad++; return; } recs.push({dev,date,n:Math.round(n),wd:isFinite(wd)?Math.round(wd):0,dd:isFinite(dd)?Math.round(dd):0}); });
         if(!recs.length) throw new Error("No usable rows found");
-        const devs=[...new Set(recs.map(r=>r.dev))].sort(); const dates=[...new Set(recs.map(r=>r.date))].sort();
-        const ms=D.machines.filter(isLive).slice().sort((a,b)=>a.id.localeCompare(b.id));
-        parsed={kind:"dws",recs,devs,bad};
-        prev.innerHTML=`<div class="small" style="margin:8px 0">${recs.length} rows · ${devs.length} devices · ${dates.length===1?fmtD(dates[0]):fmtD(dates[0])+" – "+fmtD(dates[dates.length-1])}${bad?` · <span class="s-warn">${bad} row(s) skipped (missing device, date or scans)</span>`:""}</div>
-          <div class="tablewrap" style="max-height:44vh;overflow:auto"><table><thead><tr><th>Metabase device</th><th class="num">Scans</th><th>NVAMP machine</th><th>Matched by</th></tr></thead><tbody>${devs.map((dv,i)=>{ const [m,how]=matchMachine(dv); const sc=recs.filter(r=>r.dev===dv).reduce((a,r)=>a+r.n,0);
-            return `<tr><td>${esc(dv)}</td><td class="num">${sc.toLocaleString()}</td><td><select data-dev="${i}" style="max-width:320px"><option value="">— don't import —</option>${ms.map(x=>`<option value="${esc(x.id)}" ${m&&m.id===x.id?"selected":""}>${esc(x.id)} · ${esc(x.name)}</option>`).join("")}</select></td><td class="small ${m?"muted":"s-warn"}" data-how="${i}">${m?esc(how):"not found: pick the machine"}</td></tr>`; }).join("")}</tbody></table></div>
-          <p class="small muted">A machine you pick by hand is remembered, so the same device matches automatically next time.</p>`;
-        prev.querySelectorAll("[data-dev]").forEach(sl=>sl.onchange=()=>{ const c=prev.querySelector(`[data-how="${sl.dataset.dev}"]`); c.textContent=sl.value?"picked by hand":"won't be imported"; c.className="small muted"; });
-        ok.disabled=false;
+        const dates=[...new Set(recs.map(r=>r.date))].sort();
+        dwsPreview(recs,bad,`<b>Metabase dim / weigh default</b> · ${recs.length} row${recs.length===1?"":"s"} · ${dates.length===1?fmtD(dates[0]):fmtD(dates[0])+" – "+fmtD(dates[dates.length-1])}`,false);
       }catch(err){ prev.innerHTML=`<p class="small s-crit">${esc(err.message||String(err))}</p>`; parsed=null; } };
+    function dwsPreview(recs,bad,line,scan){
+      const tot={}; recs.forEach(r=>tot[r.dev]=(tot[r.dev]||0)+r.n);
+      const devs=Object.keys(tot).sort((a,b)=>devCountry(a).localeCompare(devCountry(b))||a.localeCompare(b));
+      const ms=D.machines.filter(isLive).slice().sort((a,b)=>a.id.localeCompare(b.id)); const mOpts=ms.map(x=>`<option value="${esc(x.id)}">${esc(x.id)} · ${esc(x.name)}</option>`).join("");
+      const matches=devs.map(dv=>matchMachine(dv)); const nM=matches.filter(x=>x[0]).length;
+      parsed={kind:"dws",recs,devs,bad,scan};
+      prev.innerHTML=`<div class="small" style="margin:8px 0">${line} · ${devs.length} device${devs.length===1?"":"s"}, <b>${nM}</b> matched to NVAMP machines${bad?` · <span class="s-warn">${bad.toLocaleString()} row(s) skipped (missing device, date${scan?" or scan time":" or scans"})</span>`:""}</div>
+        <div class="tablewrap" style="max-height:44vh;overflow:auto"><table><thead><tr><th>Metabase device</th><th>Country</th><th class="num">Scans</th><th>NVAMP machine</th><th>Matched by</th></tr></thead><tbody>${devs.map((dv,i)=>{ const [m,how]=matches[i];
+          return `<tr><td>${esc(dv)}</td><td>${esc(devCountry(dv))}</td><td class="num">${tot[dv].toLocaleString()}</td><td><select data-dev="${i}" style="max-width:320px"><option value="">— don't import —</option>${mOpts}</select></td><td class="small ${m?"muted":"s-warn"}" data-how="${i}">${m?esc(how):"not found: pick the machine"}</td></tr>`; }).join("")}</tbody></table></div>
+        <p class="small muted">Country comes from the start of the device ID. A machine you pick by hand is remembered, so the same device matches automatically next time.${scan?" Dim default = raw length, width or height 0 or blank. Weight default = raw weight 0 or blank. Rescan = Latest Scan Flag 0 (the parcel was scanned again later).":""}</p>`;
+      prev.querySelectorAll("[data-dev]").forEach(sl=>{ const m=matches[+sl.dataset.dev][0]; if(m) sl.value=m.id;
+        sl.onchange=()=>{ const c=prev.querySelector(`[data-how="${sl.dataset.dev}"]`); c.textContent=sl.value?"picked by hand":"won't be imported"; c.className="small muted"; }; });
+      ok.disabled=false; }
     ok.onclick=busy(ok,async()=>{ if(!parsed) return;
       if(parsed.kind==="simba"){ const mid=md.querySelector("#sbM").value; if(!M(mid)){ toast("Choose the machine"); return; } try{ localStorage.setItem("nvamp-simba-machine",mid); }catch(e){}
         const groups={}; parsed.ds.forEach(d=>{ const x=parsed.ag.days[d]; const rs={}; Object.keys(Object.assign({},RS_CODES,x.rs)).forEach(c=>rs[c]=x.rs[c]||0); const k=mid+"_"+d.slice(0,7); (groups[k]=groups[k]||{machineId:mid,country:countryOfMachine(mid),month:d.slice(0,7),days:{}}).days[d]={n:x.n,read:x.read,sorted:x.sorted,dd:x.dd,wd:x.wd,rs}; });
@@ -2536,25 +2586,31 @@ function importMetabase(){ if(!guard("metrics")) return;
         if(await save(ops,`SIMBA report imported for ${mid}: ${tot.toLocaleString()} parcels, ${parsed.ds.length===1?fmtD(parsed.ds[0]):fmtD(parsed.ds[0])+" – "+fmtD(parsed.ds[parsed.ds.length-1])}`)){ closeModal(); vReports.f.opsSec="sort"; render(); } return; }
       const map={}, manual={};
       prev.querySelectorAll("[data-dev]").forEach(sl=>{ const dv=parsed.devs[+sl.dataset.dev]; if(sl.value){ map[dv]=sl.value; const [m]=matchMachine(dv); if(!m||m.id!==sl.value) manual[dv]=sl.value; } });
-      const groups={}; let n=0; parsed.recs.forEach(r=>{ const mid=map[r.dev]; if(!mid) return; const k=mid+"_"+r.date.slice(0,7); const g=groups[k]=groups[k]||{machineId:mid,country:countryOfMachine(mid),month:r.date.slice(0,7),days:{}}; const cur=g.days[r.date]; g.days[r.date]=cur?{n:cur.n+r.n,wd:cur.wd+r.wd,dd:cur.dd+r.dd,dev:cur.dev}:{n:r.n,wd:r.wd,dd:r.dd,dev:r.dev}; n++; });
+      const groups={}; let n=0; parsed.recs.forEach(r=>{ const mid=map[r.dev]; if(!mid) return; const k=mid+"_"+r.date.slice(0,7); const g=groups[k]=groups[k]||{machineId:mid,country:countryOfMachine(mid),month:r.date.slice(0,7),days:{}}; g.days[r.date]=dwsMerge(g.days[r.date],r); n++; });
       const keys=Object.keys(groups); if(!keys.length){ toast("Nothing to import: no device is linked to a machine"); return; }
-      const ops=keys.map(k=>withMeta(async()=>{ const ref=db.doc("opsdw/"+k); const snap=await ref.get(); if(snap.exists) await ref.update({days:groups[k].days}); else await ref.set(Object.assign({source:"Metabase dim/weigh default"},groups[k])); },{op:"import",path:"opsdw/"+k,fields:{days:{from:null,to:Object.keys(groups[k].days).sort().join(", ")}}}));
+      const ops=keys.map(k=>withMeta(async()=>{ const ref=db.doc("opsdw/"+k); const snap=await ref.get(); if(snap.exists) await ref.update({days:groups[k].days}); else await ref.set(Object.assign({source:parsed.scan?"Metabase DWS scans":"Metabase dim/weigh default"},groups[k])); },{op:"import",path:"opsdw/"+k,fields:{days:{from:null,to:Object.keys(groups[k].days).sort().join(", ")}}}));
       Object.entries(manual).forEach(([dv,mid])=>{ const m=M(mid); ops.push(updDoc("machines/"+mid,{extIds:[...new Set([...((m&&m.extIds)||[]),dv])]})); });
       const ds=[...new Set(parsed.recs.filter(r=>map[r.dev]).map(r=>r.date))].sort();
-      if(await save(ops,`Metabase report imported: ${n} row(s), ${Object.keys(map).length} device(s), ${ds.length===1?fmtD(ds[0]):fmtD(ds[0])+" – "+fmtD(ds[ds.length-1])}`)) closeModal(); });
+      if(await save(ops,`Metabase ${parsed.scan?"DWS scans":"report"} imported: ${parsed.recs.filter(r=>map[r.dev]).reduce((a,r)=>a+r.n,0).toLocaleString()} scans, ${Object.keys(map).length} device(s), ${ds.length===1?fmtD(ds[0]):fmtD(ds[0])+" – "+fmtD(ds[ds.length-1])}`)) closeModal(); });
   }); }
+/* one machine-day in opsdw. Scan-file days also carry image, rescan and hourly counts; summary-file days set them to null */
+function dwsMerge(cur,r){ const sc=!!r.h; const c=devCountry(r.dev);
+  if(!cur) return {n:r.n,wd:r.wd,dd:r.dd,dev:r.dev,c,img:sc?r.img:null,imgN:sc?r.imgN:null,rs:sc?r.rs:null,h:sc?r.h.slice():null};
+  const o={n:cur.n+r.n,wd:cur.wd+r.wd,dd:cur.dd+r.dd,dev:cur.dev,c:cur.c||c};
+  if(cur.h&&sc){ o.img=cur.img+r.img; o.imgN=cur.imgN+r.imgN; o.rs=cur.rs+r.rs; o.h=cur.h.map((v,i)=>v+r.h[i]); } else { o.img=o.imgN=o.rs=o.h=null; } return o; }
 function opsTargetsForm(){ if(!guard("settings")) return; const types=dwsTypes(); const st=sortTargets();
   modal(`<h3>Operational targets</h3><p class="small muted">Set separately for each machine type. Results outside these targets are shown in red in the operational performance report.</p>
   ${types.map((ty,i)=>{ const t=opsTargets(ty); return `<div class="tgtbox"><h4 style="margin:0 0 6px">${esc(ty)} <span class="small muted" style="font-weight:400">${D.machines.filter(m=>isLive(m)&&m.type===ty).length} machines</span></h4><div class="tgtgrid">
     <label>Dimension default above (%)<input type="number" step="0.1" min="0" data-tg="${i}" data-k="dim" value="${t.dwsDimPct}"></label><label>Weight default above (%)<input type="number" step="0.1" min="0" data-tg="${i}" data-k="wt" value="${t.dwsWtPct}"></label>
-    <label>Low volume below (scans per day)<input type="number" min="0" data-tg="${i}" data-k="low" value="${t.dwsLowVol}"></label></div></div>`; }).join("")}
+    <label>Low volume below (scans per day)<input type="number" min="0" data-tg="${i}" data-k="low" value="${t.dwsLowVol}"></label>
+    <label>Image capture at least (%)<input type="number" step="0.1" min="0" max="100" data-tg="${i}" data-k="img" value="${t.dwsImgPct}"></label><label>Rescan rate above (%)<input type="number" step="0.1" min="0" data-tg="${i}" data-k="rs" value="${t.dwsRsPct}"></label></div></div>`; }).join("")}
   <div class="tgtbox"><h4 style="margin:0 0 6px">SIMBA <span class="small muted" style="font-weight:400">parcel sorter</span></h4><div class="tgtgrid">
     <label>Read rate at least (%)<input type="number" step="0.1" min="0" max="100" data-st="read" value="${st.read}"></label><label>Sort rate at least (%)<input type="number" step="0.1" min="0" max="100" data-st="sort" value="${st.sort}"></label>
     <label>Dimension default above (%)<input type="number" step="0.1" min="0" data-st="dim" value="${st.dim}"></label><label>Weight default above (%)<input type="number" step="0.1" min="0" data-st="wt" value="${st.wt}"></label></div></div>
   <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Save</button></div>`,md=>{
-    const b=md.querySelector("#ok"); b.onclick=busy(b,async()=>{ const byType={}; types.forEach((ty,i)=>{ const g=k=>Math.max(0,parseFloat(md.querySelector(`[data-tg="${i}"][data-k="${k}"]`).value)||0); byType[ty]={dim:g("dim"),wt:g("wt"),low:Math.round(g("low"))}; });
+    const b=md.querySelector("#ok"); b.onclick=busy(b,async()=>{ const byType={}; types.forEach((ty,i)=>{ const g=k=>Math.max(0,parseFloat(md.querySelector(`[data-tg="${i}"][data-k="${k}"]`).value)||0); byType[ty]={dim:g("dim"),wt:g("wt"),low:Math.round(g("low")),img:Math.min(100,g("img")),rs:g("rs")}; });
       const sorter={}; ["read","sort","dim","wt"].forEach(k=>sorter[k]=Math.max(0,parseFloat(md.querySelector(`[data-st="${k}"]`).value)||0));
-      if(await save([updDoc("settings/app",{opsTargets:{byType,sorter}})],"Targets saved: "+types.map(ty=>`${ty} dim ≤ ${byType[ty].dim}%, weight ≤ ${byType[ty].wt}%`).concat([`SIMBA read ≥ ${sorter.read}%, sort ≥ ${sorter.sort}%`]).join(" · "))) closeModal(); }); }); }
+      if(await save([updDoc("settings/app",{opsTargets:{byType,sorter}})],"Targets saved: "+types.map(ty=>`${ty} dim ≤ ${byType[ty].dim}%, weight ≤ ${byType[ty].wt}%, image ≥ ${byType[ty].img}%, rescan ≤ ${byType[ty].rs}%`).concat([`SIMBA read ≥ ${sorter.read}%, sort ≥ ${sorter.sort}%`]).join(" · "))) closeModal(); }); }); }
 function pctLines(host,data,series,target,fx,ftip){ const FX=fx||fmtD; const W=Math.max(320,Math.round(host.clientWidth||640)),H=220,ml=44,mr=12,mt=10,mb=26;
   const vals=[]; data.forEach(d=>series.forEach(s=>{ if(d[s.k]!=null) vals.push(d[s.k]); })); if(!vals.length){ host.innerHTML=`<div class="empty">No data for this period. Import the Metabase report.</div>`; return; }
   let hi=Math.max(...vals,target||0)*1.15; hi=hi<=2?2:hi<=5?5:hi<=10?10:hi<=20?20:hi<=50?50:100; const lo=0;
@@ -2574,12 +2630,12 @@ function pctLines(host,data,series,target,fx,ftip){ const FX=fx||fmtD; const W=M
     xh.setAttribute("x1",x(i)); xh.setAttribute("x2",x(i)); xh.style.display="";
     showTip(host,`${ftip?esc(ftip(d.x)):parseD(d.x).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"})}<br>${series.map(s=>`${esc(s.name)} <b>${d[s.k]==null?"—":d[s.k].toFixed(2)+"%"}</b>`).join("<br>")}${d.n!=null?`<br><span class="muted">${d.n.toLocaleString()} scans</span>`:""}`,e.clientX,e.clientY); });
   svg.querySelector(".hit").addEventListener("mouseleave",()=>{ xh.style.display="none"; hideTip(); }); }
-function volBars(host,data){ if(!data.length){ host.innerHTML=""; return; } const W=Math.max(320,Math.round(host.clientWidth||640)),H=220,ml=48,mr=8,mt=10,mb=26; const mx=Math.max(1,...data.map(d=>d.v)); const step=Math.pow(10,Math.floor(Math.log10(mx))); const hi=Math.ceil(mx/step)*step;
+function volBars(host,data,unit){ unit=unit||"parcels"; if(!data.length){ host.innerHTML=""; return; } const W=Math.max(320,Math.round(host.clientWidth||640)),H=220,ml=48,mr=8,mt=10,mb=26; const mx=Math.max(1,...data.map(d=>d.v)); const step=Math.pow(10,Math.floor(Math.log10(mx))); const hi=Math.ceil(mx/step)*step;
   const bw=(W-ml-mr)/data.length, y=v=>mt+(H-mt-mb)*(1-v/hi); const ticks=[0,.25,.5,.75,1].map(t=>t*hi); const every=Math.max(1,Math.ceil(data.length/Math.max(1,Math.floor((W-ml-mr)/46))));
   host.innerHTML=`<div class="chart"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Parcels inducted by hour"><g class="grid">${ticks.map(t=>`<line x1="${ml}" x2="${W-mr}" y1="${y(t)}" y2="${y(t)}"/>`).join("")}</g>
   <g class="axis">${ticks.map(t=>`<text x="${ml-6}" y="${y(t)+4}" text-anchor="end">${Math.round(t).toLocaleString()}</text>`).join("")}${data.map((d,i)=>i%every?"":`<text x="${ml+bw*i+bw/2}" y="${H-6}" text-anchor="middle">${esc(d.label)}</text>`).join("")}</g>
   ${data.map((d,i)=>`<g class="vb" data-i="${i}"><rect x="${ml+bw*i}" y="${mt}" width="${bw}" height="${H-mt-mb}" fill="transparent"/><rect x="${ml+bw*i+Math.min(2,bw*.15)}" y="${y(d.v)}" width="${Math.max(1,bw-2*Math.min(2,bw*.15))}" height="${Math.max(0,H-mb-y(d.v))}" rx="2" fill="var(--series-1)"/></g>`).join("")}</svg></div>`;
-  host.querySelectorAll(".vb").forEach(g=>{ const d=data[+g.dataset.i]; g.addEventListener("mousemove",e=>showTip(host,`${esc(d.tip||d.label)}<br><b>${d.v.toLocaleString()}</b> parcels`,e.clientX,e.clientY)); g.addEventListener("mouseleave",hideTip); }); }
+  host.querySelectorAll(".vb").forEach(g=>{ const d=data[+g.dataset.i]; g.addEventListener("mousemove",e=>showTip(host,`${esc(d.tip||d.label)}<br><b>${Math.round(d.v).toLocaleString()}</b> ${esc(unit)}`,e.clientX,e.clientY)); g.addEventListener("mouseleave",hideTip); }); }
 function opsRange(f,latest){ f={...f,opsPer:f.opsPer||"latest"}; const L=f.opsTo&&f.opsPer==="custom"?f.opsTo:latest; if(!L) return null; const Ld=parseD(L);
   if(f.opsPer==="custom"&&f.opsFrom&&f.opsTo) return [f.opsFrom<=f.opsTo?f.opsFrom:f.opsTo,f.opsFrom<=f.opsTo?f.opsTo:f.opsFrom];
   if(f.opsPer==="mtd") return [iso(new Date(Ld.getFullYear(),Ld.getMonth(),1)),L];
@@ -2587,64 +2643,104 @@ function opsRange(f,latest){ f={...f,opsPer:f.opsPer||"latest"}; const L=f.opsTo
   const nd=f.opsPer==="latest"?1:(+f.opsPer||7); return [iso(addDays(Ld,-(nd-1))),L]; }
 function vOpsPerf(el,f){
   const tf=f.dwsType||"All DWS";
-  const ms=liveMachines().filter(m=>isDwsType(m.type)&&(tf==="All DWS"||m.type===tf)); const ids=new Set(ms.map(m=>m.id));
-  const all=D.opsdw.filter(r=>ids.has(r.machineId)); const latest=all.reduce((a,r)=>r.date>a?r.date:a,"");
+  const ms0=liveMachines().filter(m=>isDwsType(m.type)&&(tf==="All DWS"||m.type===tf)); const ids0=new Set(ms0.map(m=>m.id));
+  const all0=D.opsdw.filter(r=>ids0.has(r.machineId));
+  /* country split: taken from each DWS's Metabase device ID (PH-…, MY-…, SG-…), else the machine's country */
+  const mc={}; all0.forEach(r=>{ if(r.c) mc[r.machineId]=r.c; }); const ctryOf=id=>mc[id]||countryOfMachine(id);
+  const ctrys=[...new Set(ms0.map(m=>ctryOf(m.id)))].sort();
+  const cf=f.dwsCtry&&ctrys.includes(f.dwsCtry)?f.dwsCtry:"All";
+  const ms=ms0.filter(m=>cf==="All"||ctryOf(m.id)===cf); const ids=new Set(ms.map(m=>m.id));
+  const all=all0.filter(r=>ids.has(r.machineId)); const latest=all.reduce((a,r)=>r.date>a?r.date:a,"");
   const rg=opsRange(f,latest);
-  const head=`<div class="head"><div><h2>Performance reports</h2><p>Operational performance by machine type, from the daily Metabase (DWS) and SIMBA WMS reports. Maintenance KPIs are in the second tab.</p></div>
-    <div class="row">${can("metrics")?`<button class="btn primary w" id="mbImp" data-drop title="Metabase dim/weigh default (DWS) or SIMBA WMS SortedParcels">Import daily report</button>`:""}</div></div>
+  const head=`<div class="head"><div><h2>Performance reports</h2><p>Operational performance by machine type, from the Metabase DWS scan export and the SIMBA WMS report. Maintenance KPIs are in the second tab.</p></div>
+    <div class="row">${can("metrics")?`<button class="btn primary w" id="mbImp" data-drop title="Metabase DWS scans, Metabase dim/weigh default, or SIMBA WMS SortedParcels">Import daily report</button>`:""}</div></div>
     <div class="tabbar"><button data-rtab="ops" class="on">Operational performance</button><button data-rtab="maint">Maintenance performance</button></div>
     <div class="segbar"><button data-osec="dws" class="${(f.opsSec||"dws")==="dws"?"on":""}">Static DWS &amp; BDWS</button><button data-osec="sort" class="${f.opsSec==="sort"?"on":""}">SIMBA</button></div>`;
   const bind0=()=>{ el.querySelectorAll("[data-rtab]").forEach(b=>b.onclick=()=>{ f.tab=b.dataset.rtab; render(); }); el.querySelectorAll("[data-osec]").forEach(b=>b.onclick=()=>{ f.opsSec=b.dataset.osec; render(); }); const ib=el.querySelector("#mbImp"); if(ib) ib.onclick=importMetabase; };
   if(f.opsSec==="sort") return vOpsSort(el,f,head,bind0);
-  if(!ms.length){ el.innerHTML=head+`<div class="card empty">No Static DWS or Bulky DWS machines in the current country / site selection.</div>`; bind0(); return; }
-  if(!rg){ el.innerHTML=head+`<div class="card empty">No DWS data yet.${can("metrics")?` Click <b>Import daily report</b> and upload the daily <i>dim / weigh default</i> download (.xlsx or .csv).`:" Ask a planner to import the daily Metabase report."}</div>`; bind0(); return; }
+  if(!ms0.length){ el.innerHTML=head+`<div class="card empty">No Static DWS or Bulky DWS machines in the current country / site selection.</div>`; bind0(); return; }
+  if(!rg){ el.innerHTML=head+`<div class="card empty">No DWS data yet.${can("metrics")?` Click <b>Import daily report</b> and upload the Metabase DWS scan export (.csv, one row per scan).`:" Ask a planner to import the daily Metabase DWS scan export."}</div>`; bind0(); return; }
   const [from,to]=rg; const days=daysBetween(from,to)+1; const pFrom=iso(addDays(parseD(from),-days)), pTo=iso(addDays(parseD(from),-1));
-  const sum=rows=>rows.reduce((a,r)=>({n:a.n+r.n,wd:a.wd+r.wd,dd:a.dd+r.dd}),{n:0,wd:0,dd:0});
-  const inR=(r,a,b)=>r.date>=a&&r.date<=b; const cur=all.filter(r=>inR(r,from,to)), prv=all.filter(r=>inR(r,pFrom,pTo));
-  const S=sum(cur), P=sum(prv); const rate=(x,n)=>n?x/n*100:NaN;
-  const dPct=rate(S.dd,S.n), wPct=rate(S.wd,S.n), pd=rate(P.dd,P.n), pw=rate(P.wd,P.n);
-  const delta=(a,b,lowerBetter=true)=>isFinite(a)&&isFinite(b)?(()=>{ const d=a-b; if(Math.abs(d)<0.005) return `<span class="muted">no change vs previous ${days===1?"day":days+" days"}</span>`; const good=lowerBetter?d<0:d>0; return `<span class="${good?"s-good":"s-crit"}">${d>0?"▲":"▼"} ${Math.abs(d).toFixed(2)} pts</span> <span class="muted">vs previous ${days===1?"day":days+" days"}</span>`; })():`<span class="muted">no earlier data to compare</span>`;
-  const per=ms.map(m=>{ const rs=cur.filter(r=>r.machineId===m.id); const s=sum(rs); const dd=new Set(rs.map(r=>r.date)).size; const t=opsTargets(m.type); return {m,t,s,days:dd,dP:rate(s.dd,s.n),wP:rate(s.wd,s.n),low:dd?s.n/dd<t.dwsLowVol:false,dev:(rs.find(r=>r.dev)||{}).dev||""}; });
+  const sum=rows=>{ const a={n:0,wd:0,dd:0,sn:0,img:0,imgN:0,rs:0,h:new Array(24).fill(0),sdays:0,act:0}; const sd=new Set();
+    rows.forEach(r=>{ a.n+=r.n; a.wd+=r.wd; a.dd+=r.dd; if(r.sc){ a.sn+=r.n; a.img+=r.img; a.imgN+=r.imgN; a.rs+=r.rs; sd.add(r.date); r.h.forEach((v,i)=>a.h[i]+=v); } });
+    a.sdays=sd.size; return a; };
+  const rate=(x,n)=>n?x/n*100:NaN;
+  /* d = dimension default, w = weight default, i = image capture (higher is better), r = rescan */
+  const MET={d:{v:s=>rate(s.dd,s.n),t:t=>t.dwsDimPct,hi:true,name:"Dimension default"},w:{v:s=>rate(s.wd,s.n),t:t=>t.dwsWtPct,hi:true,name:"Weight default"},
+    i:{v:s=>rate(s.img,s.imgN),t:t=>t.dwsImgPct,hi:false,name:"Image capture"},r:{v:s=>rate(s.rs,s.sn),t:t=>t.dwsRsPct,hi:true,name:"Rescan rate"}};
+  const off=(k,s,t)=>{ const v=MET[k].v(s), g=MET[k].t(t); return isFinite(v)&&(MET[k].hi?v>g:v<g); };
+  const sym=k=>MET[k].hi?"≤":"≥";
+  const inR=(r,a,b)=>r.date>=a&&r.date<=b;
+  const cur=all.filter(r=>inR(r,from,to)&&(cf==="All"||(r.c||ctryOf(r.machineId))===cf)), prv=all.filter(r=>inR(r,pFrom,pTo)&&(cf==="All"||(r.c||ctryOf(r.machineId))===cf));
+  const S=sum(cur), P=sum(prv); const hasScan=S.sn>0;
+  const delta=(k)=>{ const a=MET[k].v(S), b=MET[k].v(P); if(!isFinite(a)||!isFinite(b)) return `<span class="muted">no earlier data to compare</span>`; const d=a-b; if(Math.abs(d)<0.005) return `<span class="muted">no change vs previous ${days===1?"day":days+" days"}</span>`; const good=MET[k].hi?d<0:d>0; return `<span class="${good?"s-good":"s-crit"}">${d>0?"▲":"▼"} ${Math.abs(d).toFixed(2)} pts</span> <span class="muted">vs previous ${days===1?"day":days+" days"}</span>`; };
+  const peakOf=s=>{ if(!s.sdays) return null; let i=0; s.h.forEach((v,j)=>{ if(v>s.h[i]) i=j; }); return s.h[i]?{hr:i,v:s.h[i]/s.sdays}:null; };
+  const hh=i=>String(i).padStart(2,"0")+":00";
+  const per=ms.map(m=>{ const rs=cur.filter(r=>r.machineId===m.id); const s=sum(rs); const dd=new Set(rs.map(r=>r.date)).size; const t=opsTargets(m.type);
+    const sr=rs.filter(r=>r.sc); const act=sr.length?sr.reduce((a,r)=>a+r.h.filter(v=>v>0).length,0)/sr.length:NaN;
+    const x={m,t,s,days:dd,low:dd?s.n/dd<t.dwsLowVol:false,dev:(rs.find(r=>r.dev)||{}).dev||"",c:ctryOf(m.id),peak:peakOf(s),act};
+    x.bad=x.low?[]:["d","w","i","r"].filter(k=>off(k,s,t)); return x; });
   const sortK=f.dwsSort||"dim"; const withData=per.filter(x=>x.days), noData=per.filter(x=>!x.days);
-  withData.sort((a,b)=>(a.low-b.low)||(sortK==="scans"?b.s.n-a.s.n:sortK==="wt"?(b.wP||0)-(a.wP||0):(b.dP||0)-(a.dP||0)));
-  const over=withData.filter(x=>!x.low&&(x.dP>x.t.dwsDimPct||x.wP>x.t.dwsWtPct));
+  const sv=(x,k)=>{ const v=MET[k].v(x.s); return isFinite(v)?v:null; };
+  withData.sort((a,b)=>(a.low-b.low)||(sortK==="scans"?b.s.n-a.s.n:sortK==="wt"?(sv(b,"w")||0)-(sv(a,"w")||0):sortK==="img"?(sv(a,"i")??999)-(sv(b,"i")??999):sortK==="rs"?(sv(b,"r")||0)-(sv(a,"r")||0):(sv(b,"d")||0)-(sv(a,"d")||0)));
+  const over=withData.filter(x=>x.bad.length);
   const vTypes=[...new Set(ms.map(m=>m.type))].sort((a,b)=>(/bulky|bdws/i.test(a))-(/bulky|bdws/i.test(b))||a.localeCompare(b));
-  const byT=vTypes.map(ty=>{ const s=sum(cur.filter(r=>(M(r.machineId)||{}).type===ty)); const t=opsTargets(ty); return {ty,t,s,dP:rate(s.dd,s.n),wP:rate(s.wd,s.n)}; });
-  const tileTgt=k=>vTypes.length===1?`target ≤ ${byT[0].t[k==="d"?"dwsDimPct":"dwsWtPct"]}%`:byT.map(x=>`${esc(x.ty)} <b class="${(k==="d"?x.dP>x.t.dwsDimPct:x.wP>x.t.dwsWtPct)?"s-crit":""}">${pct(k==="d"?x.dP:x.wP,2)}</b> (≤ ${x.t[k==="d"?"dwsDimPct":"dwsWtPct"]}%)`).join("<br>");
-  const tileBad=k=>byT.some(x=>k==="d"?x.dP>x.t.dwsDimPct:x.wP>x.t.dwsWtPct);
-  const daily=[]; for(let i=0;i<days;i++){ const d=iso(addDays(parseD(from),i)); const s=sum(cur.filter(r=>r.date===d)); daily.push({x:d,dd:s.n?rate(s.dd,s.n):null,wd:s.n?rate(s.wd,s.n):null,n:s.n||null}); }
-  const cls=(v,t)=>isFinite(v)&&v>t?"s-crit":"";
+  const byT=vTypes.map(ty=>{ const s=sum(cur.filter(r=>(M(r.machineId)||{}).type===ty)); return {ty,t:opsTargets(ty),s}; });
+  const tileTgt=k=>vTypes.length===1?`target ${sym(k)} ${MET[k].t(byT[0].t)}%`:byT.map(x=>`${esc(x.ty)} <b class="${off(k,x.s,x.t)?"s-crit":""}">${pct(MET[k].v(x.s),2)}</b> (${sym(k)} ${MET[k].t(x.t)}%)`).join("<br>");
+  const tileBad=k=>byT.some(x=>off(k,x.s,x.t));
+  const tile=(k,count,label)=>`<div class="card tile"><div class="lbl">${MET[k].name}</div><div class="val ${tileBad(k)?"s-crit":""}">${pct(MET[k].v(S),2)}</div><div class="note">${count!=null?count.toLocaleString()+" "+label:""}${vTypes.length===1?(count!=null?" · ":"")+tileTgt(k):"<br>"+tileTgt(k)}<br>${delta(k)}</div></div>`;
+  const daily=[]; for(let i=0;i<days;i++){ const d=iso(addDays(parseD(from),i)); const s=sum(cur.filter(r=>r.date===d)); daily.push({x:d,dd:s.n?rate(s.dd,s.n):null,wd:s.n?rate(s.wd,s.n):null,rs:s.sn?rate(s.rs,s.sn):null,n:s.n||null}); }
+  const shownCtry=[...new Set(cur.map(r=>r.c||ctryOf(r.machineId)))].sort();
+  const byC=cf==="All"&&shownCtry.length>1?shownCtry.map(c=>{ const rs=cur.filter(r=>(r.c||ctryOf(r.machineId))===c); const s=sum(rs); return {c,s,mN:new Set(rs.map(r=>r.machineId)).size,mT:ms.filter(m=>ctryOf(m.id)===c).length,peak:peakOf(s)}; }):[];
+  const multiC=cf==="All"&&shownCtry.length>1;
+  const pk=peakOf(S); const activeAll=S.sdays?S.h.filter(v=>v>0).length:0;
   const per2=f.opsPer||"latest";
-  el.innerHTML=head+`<div class="card" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center"><h3 style="margin:0">Static DWS &amp; Bulky DWS <span class="small muted" style="font-weight:400">${days===1?fmtD(from):fmtD(from)+" – "+fmtD(to)} · ${ms.length} machine${ms.length>1?"s":""}</span></h3>
+  const cell=(x,k,cnt)=>{ const v=MET[k].v(x.s); if(!isFinite(v)) return `<td class="num muted">—</td>`; return `<td class="num"><b class="${!x.low&&x.bad.includes(k)?"s-crit":""}" title="Target ${sym(k)} ${MET[k].t(x.t)}% for ${esc(x.m.type)}">${pct(v,2)}</b>${cnt!=null?`<br><span class="small muted">${cnt.toLocaleString()}</span>`:""}</td>`; };
+  el.innerHTML=head+`<div class="card" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center"><h3 style="margin:0">Static DWS &amp; Bulky DWS <span class="small muted" style="font-weight:400">${days===1?fmtD(from):fmtD(from)+" – "+fmtD(to)} · ${cf==="All"?"":esc(countryName(cf))+" · "}${ms.length} machine${ms.length>1?"s":""}</span></h3>
     <div class="row" style="gap:6px;flex-wrap:wrap"><select id="opsPer">${[["latest","Latest day ("+fmtD(latest)+")"],["7","Last 7 days"],["14","Last 14 days"],["30","Last 30 days"],["mtd","Month to date"],["prevm","Previous month"],["custom","Custom dates"]].map(([k,l])=>`<option value="${k}" ${per2===k?"selected":""}>${l}</option>`).join("")}</select>
     ${per2==="custom"?`<input type="date" id="opsFrom" value="${esc(f.opsFrom||from)}"><input type="date" id="opsTo" value="${esc(f.opsTo||to)}">`:""}
+    ${ctrys.length>1?`<select id="dwsCtry" title="Country, from the DWS device ID"><option value="All">All countries</option>${ctrys.map(c=>`<option value="${esc(c)}" ${cf===c?"selected":""}>${esc(countryName(c))}</option>`).join("")}</select>`:""}
     <select id="dwsType">${opts(["All DWS",...[...new Set(liveMachines().filter(m=>isDwsType(m.type)).map(m=>m.type))].sort()],tf)}</select>
-    <button class="btn" id="opsCsv">Export CSV</button><button class="btn" id="opsCopy">Copy summary</button>${can("settings")?`<button class="btn" id="opsTgt" title="Set the default-rate targets">Targets</button>`:""}</div></div></div>
+    <button class="btn" id="opsCsv">Export CSV</button><button class="btn" id="opsCopy">Copy summary</button>${can("settings")?`<button class="btn" id="opsTgt" title="Set the targets">Targets</button>`:""}</div></div></div>
   <div class="grid tiles">
-    <div class="card tile"><div class="lbl">Total scans</div><div class="val">${S.n.toLocaleString()}</div><div class="note">${days>1?Math.round(S.n/days).toLocaleString()+" / day · ":""}${withData.length} of ${ms.length} machines reported</div></div>
-    <div class="card tile"><div class="lbl">Dimension default</div><div class="val ${tileBad("d")?"s-crit":""}">${pct(dPct,2)}</div><div class="note">${S.dd.toLocaleString()} parcels${vTypes.length===1?" · "+tileTgt("d"):"<br>"+tileTgt("d")}<br>${delta(dPct,pd)}</div></div>
-    <div class="card tile"><div class="lbl">Weight default</div><div class="val ${tileBad("w")?"s-crit":""}">${pct(wPct,2)}</div><div class="note">${S.wd.toLocaleString()} parcels${vTypes.length===1?" · "+tileTgt("w"):"<br>"+tileTgt("w")}<br>${delta(wPct,pw)}</div></div>
-    <div class="card tile ${over.length?"click":""}" id="opsOver"><div class="lbl">Above target</div><div class="val ${over.length?"s-crit":""}">${over.length}</div><div class="note">${over.length?over.slice(0,3).map(x=>esc(x.m.id.replace(/^[A-Z]+-[A-Z]+-/,""))).join(", ")+(over.length>3?" …":""):"all machines within target"}</div></div>
+    <div class="card tile"><div class="lbl">Total scans</div><div class="val">${S.n.toLocaleString()}</div><div class="note">${days>1?Math.round(S.n/days).toLocaleString()+" / day · ":""}${withData.length} of ${ms.length} machines reported${pk?`<br>Peak ${hh(pk.hr)}–${hh((pk.hr+1)%24)} · ${Math.round(pk.v).toLocaleString()} scans/h`:""}</div></div>
+    ${tile("d",S.dd,"parcels")}${tile("w",S.wd,"parcels")}
+    ${hasScan?tile("i",S.imgN-S.img,"without image")+tile("r",S.rs,"rescans"):""}
+    <div class="card tile ${over.length?"click":""}" id="opsOver"><div class="lbl">Outside target</div><div class="val ${over.length?"s-crit":""}">${over.length}</div><div class="note">${over.length?over.slice(0,3).map(x=>esc(x.m.id.replace(/^[A-Z]+-[A-Z]+-/,""))).join(", ")+(over.length>3?" …":""):"all machines within target"}</div></div>
   </div>
-  ${days>1?`<div class="card" style="margin-top:12px"><h3>Default rate by day</h3><div id="opsC1"></div></div>`:""}
-  <div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h3 style="margin:0">By machine</h3><label class="small row" style="gap:6px;flex-direction:row;align-items:center">Sort by <select id="dwsSort">${[["dim","Highest dimension default %"],["wt","Highest weight default %"],["scans","Most scans"]].map(([k,l])=>`<option value="${k}" ${sortK===k?"selected":""}>${l}</option>`).join("")}</select></label></div>
-  <div class="tablewrap"><table><tr><th>Machine</th><th>Type</th><th>Site</th><th class="num">Total scans</th><th class="num">Dim default</th><th class="num">Dim default %</th><th class="num">Weight default</th><th class="num">Weight default %</th></tr>
-  ${withData.map(x=>`<tr class="${x.low?"muted":""}"><td><b>${esc(x.m.id)}</b> ${esc(x.m.name)}${x.dev&&normDev(x.dev)!==normDev(x.m.id)?`<br><span class="small muted">Metabase: ${esc(x.dev)}</span>`:""}${x.low?` <span class="small muted">· low volume</span>`:""}</td><td>${esc(x.m.type)}</td><td>${esc(x.m.site)}</td>
-    <td class="num">${x.s.n.toLocaleString()}${days>1&&x.days<days?`<br><span class="small muted">${x.days} of ${days} days</span>`:""}</td><td class="num">${x.s.dd.toLocaleString()}</td><td class="num"><b class="${x.low?"":cls(x.dP,x.t.dwsDimPct)}" title="Target ≤ ${x.t.dwsDimPct}% for ${esc(x.m.type)}">${pct(x.dP,2)}</b></td><td class="num">${x.s.wd.toLocaleString()}</td><td class="num"><b class="${x.low?"":cls(x.wP,x.t.dwsWtPct)}" title="Target ≤ ${x.t.dwsWtPct}% for ${esc(x.m.type)}">${pct(x.wP,2)}</b></td></tr>`).join("")}
-  ${noData.length?`<tr><td colspan="8" class="small muted">No data for this period: ${noData.map(x=>esc(x.m.id)).join(", ")}</td></tr>`:""}</table></div>
-  <p class="small muted">Default % = default count ÷ total scans. Red = above its type's target (${byT.map(x=>`${esc(x.ty)}: dim ≤ ${x.t.dwsDimPct}%, weight ≤ ${x.t.dwsWtPct}%`).join("; ")}). Machines averaging under ${byT.map(x=>`${x.t.dwsLowVol} (${esc(x.ty)})`).join(" / ")} scans a day are marked low volume, greyed and listed last, as a few defaults swing their percentages a lot.</p></div>`;
+  ${hasScan&&S.sn<S.n?`<p class="small muted" style="margin:-8px 0 12px">Image capture, rescans and hourly throughput come from the scan export only: ${S.sn.toLocaleString()} of ${S.n.toLocaleString()} scans in this period. Days imported from the older dim / weigh default summary have dim and weight defaults only.</p>`:""}
+  ${multiC?`<div class="card" style="margin-bottom:12px"><h3>By country</h3><div class="tablewrap"><table><tr><th>Country</th><th class="num">Machines reporting</th><th class="num">Total scans</th><th class="num">Dim default %</th><th class="num">Weight default %</th><th class="num">Image capture %</th><th class="num">Rescan %</th><th>Peak hour</th></tr>
+    ${byC.map(x=>`<tr class="click" data-ctry="${esc(x.c)}"><td><b>${esc(countryName(x.c))}</b> <span class="small muted">${esc(x.c)}</span></td><td class="num">${x.mN} of ${x.mT}</td><td class="num">${x.s.n.toLocaleString()}</td><td class="num">${pct(MET.d.v(x.s),2)}</td><td class="num">${pct(MET.w.v(x.s),2)}</td><td class="num">${pct(MET.i.v(x.s),2)}</td><td class="num">${pct(MET.r.v(x.s),2)}</td><td>${x.peak?`${hh(x.peak.hr)} · ${Math.round(x.peak.v).toLocaleString()}/h`:"—"}</td></tr>`).join("")}</table></div>
+    <p class="small muted">Country is taken from the start of each DWS's device ID. Click a country to see only its machines.</p></div>`:""}
+  ${hasScan?`<div class="card" style="margin-bottom:12px"><div class="row" style="justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><h3 style="margin:0">Throughput by hour</h3><span class="small muted">${S.sdays>1?`average scans per hour over ${S.sdays} days · `:""}${pk?`peak ${hh(pk.hr)}–${hh((pk.hr+1)%24)} · `:""}${activeAll} active hour${activeAll===1?"":"s"}</span></div><div id="opsH"></div></div>`:""}
+  ${days>1?`<div class="card" style="margin-bottom:12px"><h3>Default and rescan rate by day</h3><div id="opsC1"></div></div>`:""}
+  <div class="card"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h3 style="margin:0">By machine</h3><label class="small row" style="gap:6px;flex-direction:row;align-items:center">Sort by <select id="dwsSort">${[["dim","Highest dimension default %"],["wt","Highest weight default %"],...(hasScan?[["img","Lowest image capture %"],["rs","Highest rescan %"]]:[]),["scans","Most scans"]].map(([k,l])=>`<option value="${k}" ${sortK===k?"selected":""}>${l}</option>`).join("")}</select></label></div>
+  <div class="tablewrap"><table><tr><th>Machine</th><th>Type</th><th>Site</th>${multiC?"<th>Country</th>":""}<th class="num">Total scans</th><th class="num">Dim default</th><th class="num">Weight default</th>${hasScan?`<th class="num">Image capture</th><th class="num">Rescan</th><th>Peak hour</th><th class="num">Active hours</th>`:""}</tr>
+  ${withData.map(x=>`<tr class="${x.low?"muted":""}"><td><b>${esc(x.m.id)}</b> ${esc(x.m.name)}${x.dev&&normDev(x.dev)!==normDev(x.m.id)?`<br><span class="small muted">Metabase: ${esc(x.dev)}</span>`:""}${x.low?` <span class="small muted">· low volume</span>`:""}</td><td>${esc(x.m.type)}</td><td>${esc(x.m.site)}</td>${multiC?`<td>${esc(x.c)}</td>`:""}
+    <td class="num">${x.s.n.toLocaleString()}${days>1&&x.days<days?`<br><span class="small muted">${x.days} of ${days} days</span>`:""}</td>${cell(x,"d",x.s.dd)}${cell(x,"w",x.s.wd)}
+    ${hasScan?`${cell(x,"i",x.s.imgN?x.s.imgN-x.s.img:null)}${cell(x,"r",x.s.sn?x.s.rs:null)}<td>${x.peak?`${hh(x.peak.hr)}<br><span class="small muted">${Math.round(x.peak.v).toLocaleString()}/h</span>`:`<span class="muted">—</span>`}</td><td class="num">${isFinite(x.act)?x.act.toFixed(x.act%1?1:0)+" h":"—"}</td>`:""}</tr>`).join("")}
+  ${noData.length?`<tr><td colspan="${(multiC?8:7)+(hasScan?4:0)}" class="small muted">No data for this period: ${noData.map(x=>esc(x.m.id)).join(", ")}</td></tr>`:""}</table></div>
+  <p class="small muted">Dim default = raw length, width or height recorded as 0; weight default = raw weight 0 (both ÷ total scans, count underneath).${hasScan?" Image capture = scans with a machine image (count underneath = scans without one). Rescan = scans later superseded by another scan of the same parcel (Latest Scan Flag 0). Peak hour = busiest hour and its scans; active hours = hours with at least one scan, per day.":""} Red = outside its type's target (${byT.map(x=>`${esc(x.ty)}: dim ≤ ${x.t.dwsDimPct}%, weight ≤ ${x.t.dwsWtPct}%${hasScan?`, image ≥ ${x.t.dwsImgPct}%, rescan ≤ ${x.t.dwsRsPct}%`:""}`).join("; ")}). Machines averaging under ${byT.map(x=>`${x.t.dwsLowVol} (${esc(x.ty)})`).join(" / ")} scans a day are marked low volume, greyed and listed last.</p></div>`;
   bind0();
   const ps=el.querySelector("#opsPer"); ps.onchange=()=>{ f.opsPer=ps.value; if(ps.value==="custom"){ f.opsFrom=from; f.opsTo=to; } render(); };
   ["opsFrom","opsTo"].forEach(k=>{ const i=el.querySelector("#"+k); if(i) i.onchange=()=>{ f[k]=i.value; render(); }; });
   el.querySelector("#dwsType").onchange=e=>{ f.dwsType=e.target.value; render(); };
+  const cs=el.querySelector("#dwsCtry"); if(cs) cs.onchange=()=>{ f.dwsCtry=cs.value; render(); };
+  el.querySelectorAll("[data-ctry]").forEach(r=>r.onclick=()=>{ f.dwsCtry=r.dataset.ctry; render(); });
   el.querySelector("#dwsSort").onchange=e=>{ f.dwsSort=e.target.value; render(); };
   const tg=el.querySelector("#opsTgt"); if(tg) tg.onclick=opsTargetsForm;
-  const ov=el.querySelector("#opsOver"); if(ov&&over.length) ov.onclick=()=>{ f.dwsSort=over.some(x=>x.dP>x.t.dwsDimPct)?"dim":"wt"; render(); };
-  if(days>1) pctLines(el.querySelector("#opsC1"),daily,[{k:"dd",name:"Dimension default",c:"var(--series-1)"},{k:"wd",name:"Weight default",c:"var(--series-2)"}],null);
-  el.querySelector("#opsCsv").onclick=()=>{ const rows=[["Machine","Name","Type","Site","Metabase device","Date","Total scans","Dim default","Dim default %","Weight default","Weight default %"]];
-    cur.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.machineId.localeCompare(b.machineId)).forEach(r=>{ const m=M(r.machineId)||{}; rows.push([r.machineId,m.name||"",m.type||"",m.site||"",r.dev,r.date,r.n,r.dd,r.n?(r.dd/r.n*100).toFixed(2):"",r.wd,r.n?(r.wd/r.n*100).toFixed(2):""]); });
-    downloadCsv(`NVAMP_DWS_${from}${days>1?"_to_"+to:""}.csv`,rows); };
-  el.querySelector("#opsCopy").onclick=()=>{ const txt=`DWS operational performance · ${scopeLabel()}${tf!=="All DWS"?" · "+tf:""}\n${days===1?fmtD(from):fmtD(from)+" – "+fmtD(to)}\n\nTotal scans: ${S.n.toLocaleString()}\nDimension default: ${S.dd.toLocaleString()} (${pct(dPct,2)})\nWeight default: ${S.wd.toLocaleString()} (${pct(wPct,2)})\n${byT.map(x=>`${x.ty}: ${x.s.n.toLocaleString()} scans · dim ${pct(x.dP,2)} (target ≤ ${x.t.dwsDimPct}%) · weight ${pct(x.wP,2)} (target ≤ ${x.t.dwsWtPct}%)`).join("\n")}\n\nBy machine:\n`+withData.map(x=>`- ${x.m.id}: ${x.s.n.toLocaleString()} scans · dim ${x.s.dd} (${pct(x.dP,2)}) · weight ${x.s.wd} (${pct(x.wP,2)})${x.low?" · low volume":(x.dP>x.t.dwsDimPct||x.wP>x.t.dwsWtPct)?" · ABOVE TARGET":""}`).join("\n")+(noData.length?`\nNo data: ${noData.map(x=>x.m.id).join(", ")}`:"");
+  const ov=el.querySelector("#opsOver"); if(ov&&over.length) ov.onclick=()=>{ const k=["d","w","i","r"].find(k=>over.some(x=>x.bad.includes(k))); f.dwsSort={d:"dim",w:"wt",i:"img",r:"rs"}[k]; render(); };
+  if(hasScan) volBars(el.querySelector("#opsH"),S.h.map((v,i)=>({label:String(i).padStart(2,"0"),tip:`${hh(i)}–${hh((i+1)%24)}`,v:S.sdays?v/S.sdays:0})),S.sdays>1?"scans an hour on average":"scans");
+  if(days>1) pctLines(el.querySelector("#opsC1"),daily,[{k:"dd",name:"Dimension default",c:"var(--series-1)"},{k:"wd",name:"Weight default",c:"var(--series-2)"},...(hasScan?[{k:"rs",name:"Rescan",c:"var(--series-3)"}]:[])],null);
+  el.querySelector("#opsCsv").onclick=()=>{ const rows=[["Machine","Name","Type","Site","Country","Metabase device","Date","Total scans","Dim default","Dim default %","Weight default","Weight default %","Image captured","Image flag set","Image capture %","Rescans","Rescan %","Peak hour","Active hours",...Array.from({length:24},(_,i)=>"Scans "+hh(i))]];
+    cur.slice().sort((a,b)=>a.date.localeCompare(b.date)||a.machineId.localeCompare(b.machineId)).forEach(r=>{ const m=M(r.machineId)||{}; const sc=r.sc; let pi=-1; if(sc) r.h.forEach((v,i)=>{ if(v&&(pi<0||v>r.h[pi])) pi=i; });
+      rows.push([r.machineId,m.name||"",m.type||"",m.site||"",r.c||ctryOf(r.machineId),r.dev,r.date,r.n,r.dd,r.n?(r.dd/r.n*100).toFixed(2):"",r.wd,r.n?(r.wd/r.n*100).toFixed(2):"",
+        sc?r.img:"",sc?r.imgN:"",sc&&r.imgN?(r.img/r.imgN*100).toFixed(2):"",sc?r.rs:"",sc&&r.n?(r.rs/r.n*100).toFixed(2):"",pi>=0?hh(pi):"",sc?r.h.filter(v=>v>0).length:"",...(sc?r.h:new Array(24).fill(""))]); });
+    downloadCsv(`NVAMP_DWS_${cf==="All"?"":cf+"_"}${from}${days>1?"_to_"+to:""}.csv`,rows); };
+  el.querySelector("#opsCopy").onclick=()=>{ const line=s=>`${s.n.toLocaleString()} scans · dim ${pct(MET.d.v(s),2)} · weight ${pct(MET.w.v(s),2)}${s.sn?` · image ${pct(MET.i.v(s),2)} · rescan ${pct(MET.r.v(s),2)}`:""}`;
+    const txt=`DWS operational performance · ${scopeLabel()}${cf!=="All"?" · "+countryName(cf):""}${tf!=="All DWS"?" · "+tf:""}\n${days===1?fmtD(from):fmtD(from)+" – "+fmtD(to)}\n\nTotal scans: ${S.n.toLocaleString()}${pk?` (peak ${hh(pk.hr)}–${hh((pk.hr+1)%24)}, ${Math.round(pk.v).toLocaleString()} scans/h)`:""}\nDimension default: ${S.dd.toLocaleString()} (${pct(MET.d.v(S),2)})\nWeight default: ${S.wd.toLocaleString()} (${pct(MET.w.v(S),2)})${hasScan?`\nImage capture: ${pct(MET.i.v(S),2)} (${(S.imgN-S.img).toLocaleString()} scans without image)\nRescan rate: ${pct(MET.r.v(S),2)} (${S.rs.toLocaleString()} rescans)`:""}\n`+
+      (byC.length?`\nBy country:\n${byC.map(x=>`- ${countryName(x.c)}: ${line(x.s)}`).join("\n")}\n`:"")+
+      `\nBy type:\n${byT.map(x=>`- ${x.ty}: ${line(x.s)}`).join("\n")}\n\nBy machine:\n`+withData.map(x=>`- ${x.m.id}: ${line(x.s)}${x.low?" · low volume":x.bad.length?" · OUTSIDE TARGET ("+x.bad.map(k=>MET[k].name.toLowerCase()).join(", ")+")":""}`).join("\n")+(noData.length?`\nNo data: ${noData.map(x=>x.m.id).join(", ")}`:"");
     modal(`<h3>Report summary</h3><pre class="report">${esc(txt)}</pre><div class="actions"><button class="btn" data-close>Close</button><button class="btn primary" id="cc">Copy to clipboard</button></div>`,md=>{ md.querySelector("#cc").onclick=()=>{ try{ navigator.clipboard.writeText(txt).then(()=>toast("Copied"),()=>toast("Copy blocked: select the text and copy manually")); }catch(e){ toast("Copy blocked: select the text and copy manually"); } }; }); };
 }
 function vOpsSort(el,f,head,bind0){
@@ -3378,7 +3474,7 @@ async function connect(){
   db.collection("stocktakes").onSnapshot(s=>{ D.stocktakes=asList(s); scheduleRender(); },()=>{});
   db.collection("opssort").onSnapshot(s=>{ const rows=[]; s.docs.forEach(d=>{ const v=d.data(); Object.entries(v.days||{}).forEach(([date,r])=>{ if(r) rows.push({machineId:v.machineId,date,n:+r.n||0,read:+r.read||0,sorted:+r.sorted||0,dd:+r.dd||0,wd:+r.wd||0,rs:r.rs||{}}); }); }); D.opssort=rows; scheduleRender(); },()=>{});
   db.collection("opssortq").onSnapshot(s=>{ const rows=[]; s.docs.forEach(d=>{ const v=d.data(); Object.entries(v.buckets||{}).forEach(([hm,r])=>{ if(r) rows.push({machineId:v.machineId,date:v.date,hm,k:v.date+"T"+hm,n:+r.n||0,read:+r.read||0,sorted:+r.sorted||0,dd:+r.dd||0,wd:+r.wd||0,rs:r.rs||{}}); }); }); D.opssortq=rows; scheduleRender(); },()=>{});
-  db.collection("opsdw").onSnapshot(s=>{ const rows=[]; s.docs.forEach(d=>{ const v=d.data(); Object.entries(v.days||{}).forEach(([date,r])=>{ if(r) rows.push({machineId:v.machineId,date,n:+r.n||0,wd:+r.wd||0,dd:+r.dd||0,dev:r.dev||""}); }); }); D.opsdw=rows; scheduleRender(); },()=>{});
+  db.collection("opsdw").onSnapshot(s=>{ const rows=[]; s.docs.forEach(d=>{ const v=d.data(); Object.entries(v.days||{}).forEach(([date,r])=>{ if(r) rows.push({machineId:v.machineId,date,n:+r.n||0,wd:+r.wd||0,dd:+r.dd||0,dev:r.dev||"",c:r.c||devCountry(r.dev,v.machineId),sc:Array.isArray(r.h),img:+r.img||0,imgN:+r.imgN||0,rs:+r.rs||0,h:Array.isArray(r.h)?r.h.map(x=>+x||0):null}); }); }); D.opsdw=rows; scheduleRender(); },()=>{});
   db.collection("members").onSnapshot(s=>{ D.members=asList(s); scheduleRender(); },()=>{});
   registerMe();
   db.collection("partlog").orderBy("t","desc").limit(2000).onSnapshot(s=>{ D.partlog=asList(s); scheduleRender(); },()=>{});
