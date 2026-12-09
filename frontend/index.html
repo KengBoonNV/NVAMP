@@ -2897,7 +2897,7 @@ function vOpsCH(el,f,head,bind0,kind){
   const mf=f[KP+"M"]&&ms.some(m=>m.id===f[KP+"M"])?f[KP+"M"]:"All"; const ids=new Set(ms.filter(m=>mf==="All"||m.id===mf).map(m=>m.id));
   const all=D.opsch.filter(r=>ids.has(r.machineId)); const latest=all.reduce((a,r)=>r.date>a?r.date:a,"");
   const sp=f[KP+"Per"]||"latest"; const rg=opsRange({opsPer:sp,opsFrom:f[KP+"From"],opsTo:f[KP+"To"]},latest);
-  if(!rg){ el.innerHTML=head+`<div class="card empty">No Cheng Hua ${NAME} data yet.${can("metrics")?` Click <b>Import daily report</b> and upload the WCS <i>CbsInfeedParcelDetail</i> export (.csv).`:" Ask a planner to import the daily WCS report."}</div>`; bind0(); return; }
+  if(!rg){ el.innerHTML=head+`<div class="card empty">No Cheng Hua ${NAME} data yet.${can("metrics")?` Click <b>Import daily report</b> and upload the WCS <i>${BULK?"Sw4InfeedParcelDetail":"CbsInfeedParcelDetail"}</i> export (.csv).`:" Ask a planner to import the daily WCS report."}</div>`; bind0(); return; }
   const [from,to]=rg; const days=daysBetween(from,to)+1; const pFrom=iso(addDays(parseD(from),-days)), pTo=iso(addDays(parseD(from),-1));
   const cur=all.filter(r=>r.date>=from&&r.date<=to).sort((a,b)=>a.start.localeCompare(b.start)), prv=all.filter(r=>r.date>=pFrom&&r.date<=pTo);
   const addMap=(a,b)=>{ Object.entries(b||{}).forEach(([k,v])=>a[k]=(a[k]||0)+(+v||0)); };
