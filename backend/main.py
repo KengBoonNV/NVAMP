@@ -435,7 +435,7 @@ async def delete_blob(asset_id: str, v: Viewer = Depends(current_viewer)):
 
 BACKUP_COLLECTIONS = {"settings", "machines", "workorders", "pmplans", "parts", "prs", "partlog",
                       "approvals", "vendors", "stocktakes", "tickets", "events", "members",
-                      "metrics", "opsdw", "opssort", "opssortq", "syslog", "wis"}
+                      "metrics", "opsdw", "opssort", "opssortq", "opsch", "syslog", "wis"}
 
 
 @app.post("/api/admin/import", response_model=ImportOut)
