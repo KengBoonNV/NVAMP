@@ -3528,9 +3528,12 @@ function vWI(el){
 }
 
 /* ---------- MX LIBRARIES ----------
-   Past maintenance documentation kept as the original PDF (no re-typing). Each record holds the
-   uploaded file plus light tags (country, asset type or machine, category, document date) so it
-   can be found again. Documents tied to a machine follow the site filter; the rest follow country. */
+   Documentation carried over from MaintainX (MX), kept as the original PDF (the record; never retyped). Every
+   document carries the same tags as a work instruction (asset or asset type, category, date) so
+   it can be found. When an old document is still how a recurring job is done, a planner converts
+   it into a work instruction: the PDF stays linked as its source and, once that WI is published,
+   is marked superseded so technicians follow the standard procedure. Documents tied to a machine
+   follow the site filter; the rest follow country. */
 const docsTabs = sec => `<div class="segbar" style="margin:0 0 12px"><button data-dsec="wi" class="${sec==="wi"?"on":""}">Work instructions</button><button data-dsec="mx" class="${sec==="mx"?"on":""}">MX Libraries${D.mxlib.length?" ("+D.mxlib.filter(mxInScope).length+")":""}</button></div>`;
 const bindDocsTabs = el => el.querySelectorAll("[data-dsec]").forEach(b=>b.onclick=()=>{ vWI.sec=b.dataset.dsec; render(); });
 const MX_CATS=["Maintenance record","Service report","Inspection / checklist","Manual","Drawing / layout","Certificate","Other"];
@@ -3538,87 +3541,129 @@ const MX = id => D.mxlib.find(x=>x.id===id);
 const mxCanAdd = () => can("wiEdit")||can("wiDraft");
 const mxCanEdit = d => can("wiEdit")||(d&&d.uploadedBy===ME);
 const mxInScope = d => { const m=d.machineId&&M(d.machineId); if(m) return inSite(m); if(SITE!=="All sites") return countryOfSite(SITE)===d.country; return inCountry(d.country); };
-const mxAsset = d => { const m=d.machineId&&M(d.machineId); return m?m.name+" · "+m.id:(d.machineId||d.machineType||""); };
+const mxAsset = d => { const m=d.machineId&&M(d.machineId); return m?m.name+" · "+m.id:d.machineId?d.machineId:d.machineType?"All "+d.machineType+" machines":""; };
+const mxlTypeOf = d => { const m=d.machineId&&M(d.machineId); return m?m.type:d.machineType||""; };
 const fmtSize = n => !n?"—":n<1024*1024?Math.max(1,Math.round(n/1024))+" KB":(n/1024/1024).toFixed(1)+" MB";
 const mxTitleOf = name => String(name||"Document").replace(/\.pdf$/i,"").replace(/[_]+/g," ").trim()||"Document";
+/* a date in the file name, e.g. 2025-11-20, 20251120 or 20-11-2025 */
+const mxDateGuess = n => { let m=/(20\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?!\d)/.exec(n||""); if(m) return `${m[1]}-${m[2]}-${m[3]}`; m=/(?:^|\D)(0[1-9]|[12]\d|3[01])[-_.](0[1-9]|1[0-2])[-_.](20\d{2})/.exec(n||""); return m?`${m[3]}-${m[2]}-${m[1]}`:""; };
+const mxGaps = d => [!(d.machineId||d.machineType)&&"asset",!d.docDate&&"document date",!d.category&&"category"].filter(Boolean);
+const mxWi = d => { const w=d.wiId&&WI(d.wiId); return w&&w.status!=="Archived"?w:null; };
+const mxState = d => { const w=mxWi(d); if(w&&w.status==="Published") return {k:"sup",cls:"s-mute",label:"Superseded by "+w.id};
+  if(w) return {k:"conv",cls:"s-warn",label:"Being converted · "+w.id}; if(mxGaps(d).length) return {k:"tags",cls:"s-crit",label:"Needs tags"}; return {k:"ref",cls:"",label:""}; };
+const MX_ST_F=[["All statuses",()=>true],["Needs tags",d=>mxState(d).k==="tags"],["Not converted",d=>!mxWi(d)],["Being converted",d=>mxState(d).k==="conv"],["Superseded",d=>mxState(d).k==="sup"]];
+const wiCovers = m => D.wis.some(wi=>wi.status==="Published"&&(wi.machineId===m.id||(wi.allOfType&&wi.machineType===m.type)));
+/* machines that have MX documents (their own, or for their whole asset type) but no published work instruction */
+function mxCoverage(scoped){ const since=iso(addDays(new Date(),-365));
+  return D.machines.filter(m=>isLive(m)&&inSite(m)).map(m=>{ const c=m.country||countryOfSite(m.site);
+    const docs=scoped.filter(d=>d.machineId===m.id||(!d.machineId&&!!d.machineType&&d.machineType===m.type&&d.country===c)); if(!docs.length||wiCovers(m)) return null;
+    return {m,docs,own:docs.filter(d=>d.machineId===m.id).length,latest:docs.map(d=>d.docDate||"").sort().pop()||"",conv:docs.filter(d=>mxState(d).k==="conv").length,
+      wos:D.wos.filter(w=>w.machineId===m.id&&String(w.created||"").slice(0,10)>=since).length}; }).filter(Boolean)
+    .sort((a,b)=>b.wos-a.wos||b.docs.length-a.docs.length||String(a.m.id).localeCompare(String(b.m.id))); }
 function vMX(el){
-  const f=vMX.f||(vMX.f={q:"",cat:"All categories",atype:"All asset types",yr:"All years"});
+  const f=vMX.f||(vMX.f={q:"",cat:"All categories",atype:"All asset types",yr:"All years",st:"All statuses",view:"docs"});
   const scoped=D.mxlib.filter(mxInScope);
-  const typeOf=d=>{ const m=d.machineId&&M(d.machineId); return m?m.type:d.machineType||""; };
-  const types=[...new Set(scoped.map(typeOf).filter(Boolean))].sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b));
+  const types=[...new Set(scoped.map(mxlTypeOf).filter(Boolean))].sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b));
   const years=[...new Set(scoped.map(d=>String(d.docDate||"").slice(0,4)).filter(Boolean))].sort().reverse();
-  const q=f.q.toLowerCase();
-  const list=scoped.filter(d=>(f.cat==="All categories"||d.category===f.cat)&&(f.atype==="All asset types"||typeOf(d)===f.atype)&&(f.yr==="All years"||String(d.docDate||"").startsWith(f.yr))
-    &&[d.title,d.filename,d.notes,d.category,mxAsset(d),typeOf(d),d.country].join(" ").toLowerCase().includes(q))
+  const stF=(MX_ST_F.find(x=>x[0]===f.st)||MX_ST_F[0])[1]; const q=f.q.toLowerCase();
+  const list=scoped.filter(d=>stF(d)&&(f.cat==="All categories"||d.category===f.cat)&&(f.atype==="All asset types"||mxlTypeOf(d)===f.atype)&&(f.yr==="All years"||String(d.docDate||"").startsWith(f.yr))
+    &&[d.title,d.filename,d.notes,d.category,mxAsset(d),d.machineId,mxlTypeOf(d),d.country,d.wiId].join(" ").toLowerCase().includes(q))
     .sort((a,b)=>String(b.docDate||"").localeCompare(String(a.docDate||""))||String(b.uploadedAt||"").localeCompare(String(a.uploadedAt||"")));
-  const tot=scoped.reduce((a,d)=>a+(+d.size||0),0); const mach=new Set(scoped.map(d=>d.machineId).filter(Boolean));
-  el.innerHTML=`<div class="head"><div><h2>Documentations</h2><p>MX Libraries keep past maintenance documentation as the original PDF, so old service reports, checklists, manuals and drawings can be found and opened in one place.</p></div>
+  const tot=scoped.reduce((a,d)=>a+(+d.size||0),0); const untagged=scoped.filter(d=>mxState(d).k==="tags").length;
+  const sup=scoped.filter(d=>mxState(d).k==="sup").length, conv=scoped.filter(d=>mxState(d).k==="conv").length;
+  const cov=mxCoverage(scoped); const view=f.view==="cov"?"cov":"docs";
+  el.innerHTML=`<div class="head"><div><h2>Documentations</h2><p>MX Libraries keep documentation from MaintainX as the original PDF. When an old document is still how a job is done, convert it into a work instruction; once that is published, the PDF is marked superseded and kept as the record.</p></div>
   <div class="row">${mxCanAdd()?'<button class="btn primary w" id="mxUp">+ Upload PDFs</button>':""}</div></div>${docsTabs("mx")}
   <div class="grid tiles"><div class="card tile"><div class="lbl">Documents</div><div class="val">${scoped.length}</div><div class="note">${scoped.length?fmtSize(tot)+" in total":"PDF, up to 20 MB each"}</div></div>
-  <div class="card tile"><div class="lbl">Machines with documents</div><div class="val">${mach.size}</div><div class="note">${scoped.filter(d=>!d.machineId&&d.machineType).length} more for a whole asset type</div></div>
-  <div class="card tile"><div class="lbl">Latest upload</div><div class="val" style="font-size:18px">${scoped.length?fmtD(String(scoped.map(d=>d.uploadedAt||"").sort().pop()).slice(0,10)):"—"}</div><div class="note">${scoped.length?esc(nameOf(scoped.slice().sort((a,b)=>String(b.uploadedAt||"").localeCompare(String(a.uploadedAt||"")))[0].uploadedBy)):"nothing uploaded yet"}</div></div></div>
-  <div class="filters"><input data-mf="q" placeholder="Search title, file name, asset, notes…" value="${esc(f.q)}" style="min-width:240px"><select data-mf="cat">${opts(["All categories",...MX_CATS],f.cat)}</select><select data-mf="atype">${opts(["All asset types",...types],f.atype)}</select>${years.length?`<select data-mf="yr">${opts(["All years",...years],f.yr)}</select>`:""}<span class="small muted">${list.length} shown</span></div>
-  <div class="card"><div class="tablewrap"><table><tr><th>Document</th><th>Asset</th><th>Category</th><th>Document date</th><th class="num">Size</th><th>Uploaded</th><th></th></tr>
-  ${list.map(d=>`<tr class="click" data-mx="${esc(d.id)}"><td><b>📄 ${esc(d.title||d.filename)}</b><br><span class="small muted" style="word-break:break-all">${esc(d.filename||"")}</span></td><td>${esc(mxAsset(d))||'<span class="muted">—</span>'}<br><span class="small muted">${esc(countryName(d.country)||"")}</span></td><td>${esc(d.category||"")}</td><td class="nowrap">${d.docDate?esc(fmtD(d.docDate)+" "+String(d.docDate).slice(0,4)):'<span class="muted">—</span>'}</td><td class="num">${fmtSize(d.size)}</td><td class="small">${fmtD(String(d.uploadedAt||"").slice(0,10))}<br><span class="muted">${esc(nameOf(d.uploadedBy))}</span></td><td><a class="btn sm" href="${esc(blobUrl(d))}" target="_blank" rel="noopener" data-open>Open</a></td></tr>`).join("")}</table>
-  ${list.length?"":`<div class="empty">${CONN==="connecting"?"Loading…":scoped.length?"No documents match":mxCanAdd()?"No documents yet. Use + Upload PDFs to add past maintenance documentation.":"No documents yet."}</div>`}</div></div>`;
+  <div class="card tile ${untagged?"click":""}" id="tTags"><div class="lbl">Needs tags</div><div class="val ${untagged?"s-crit":""}">${untagged}</div><div class="note">missing asset, date or category · can't be found by filters</div></div>
+  <div class="card tile"><div class="lbl">Standardised</div><div class="val">${sup}</div><div class="note">superseded by a published work instruction${conv?` · ${conv} being converted`:""}</div></div>
+  <div class="card tile ${cov.length?"click":""}" id="tCov"><div class="lbl">Machines needing a work instruction</div><div class="val">${cov.length}</div><div class="note">have documents, but no published WI</div></div></div>
+  <div class="filters"><div class="segbar" style="margin:0"><button data-mv="docs" class="${view==="docs"?"on":""}">Documents</button><button data-mv="cov" class="${view==="cov"?"on":""}">Needs a work instruction (${cov.length})</button></div>
+  ${view==="docs"?`<input data-mf="q" placeholder="Search title, file, asset, notes…" value="${esc(f.q)}" style="min-width:220px"><select data-mf="st">${opts(MX_ST_F.map(x=>x[0]),f.st)}</select><select data-mf="cat">${opts(["All categories",...MX_CATS],f.cat)}</select><select data-mf="atype">${opts(["All asset types",...types],f.atype)}</select>${years.length?`<select data-mf="yr">${opts(["All years",...years],f.yr)}</select>`:""}<span class="small muted">${list.length} shown</span>`:`<span class="small muted">Busiest machines first (work orders in the last 12 months) · start standardising there</span>`}</div>
+  ${view==="docs"?`<div class="card"><div class="tablewrap"><table><tr><th>Document</th><th>Asset</th><th>Category</th><th>Document date</th><th>Status</th><th class="num">Size</th><th>Uploaded</th><th></th></tr>
+  ${list.map(d=>{ const st=mxState(d); return `<tr class="click ${st.k==="sup"?"muted":""}" data-mx="${esc(d.id)}"><td><b>📄 ${esc(d.title||d.filename)}</b><br><span class="small muted" style="word-break:break-all">${esc(d.filename||"")}</span></td><td>${esc(mxAsset(d))||'<span class="s-crit small">Not set</span>'}<br><span class="small muted">${esc(countryName(d.country)||"")}</span></td><td>${esc(d.category||"")}</td><td class="nowrap">${d.docDate?esc(fmtD(d.docDate)+" "+String(d.docDate).slice(0,4)):'<span class="s-crit small">Not set</span>'}</td><td>${st.label?pill(st.cls,st.label):'<span class="muted small">Reference</span>'}</td><td class="num">${fmtSize(d.size)}</td><td class="small">${fmtD(String(d.uploadedAt||"").slice(0,10))}<br><span class="muted">${esc(nameOf(d.uploadedBy))}</span></td><td><a class="btn sm" href="${esc(blobUrl(d))}" target="_blank" rel="noopener" data-open>Open</a></td></tr>`; }).join("")}</table>
+  ${list.length?"":`<div class="empty">${CONN==="connecting"?"Loading…":scoped.length?"No documents match":mxCanAdd()?"No documents yet. Use + Upload PDFs to add documentation from MaintainX.":"No documents yet."}</div>`}</div></div>`
+  :`<div class="card"><div class="tablewrap"><table><tr><th>Machine</th><th>Type</th><th class="num">Work orders (12 mo)</th><th class="num">MX documents</th><th>Latest document</th><th>Progress</th><th></th></tr>
+  ${cov.map(r=>`<tr><td><b>${esc(r.m.id)}</b><br><span class="small muted">${esc(r.m.name||"")}${r.m.site?" · "+esc(r.m.site):""}</span></td><td>${esc(r.m.type||"")}</td><td class="num">${r.wos}</td><td class="num">${r.docs.length}${r.docs.length>r.own?` <span class="small muted">(${r.docs.length-r.own} for all ${esc(r.m.type)})</span>`:""}</td><td class="nowrap">${r.latest?esc(fmtD(r.latest)+" "+r.latest.slice(0,4)):'<span class="muted">—</span>'}</td><td>${r.conv?pill("s-warn",r.conv+" being converted"):'<span class="muted small">Not started</span>'}</td><td><button class="btn sm" data-mxm="${esc(r.m.id)}">Review documents</button></td></tr>`).join("")}</table>
+  ${cov.length?"":`<div class="empty">${scoped.length?"Every machine with MX documents already has a published work instruction.":"No documents yet."}</div>`}</div></div>`}`;
   el.querySelectorAll("[data-mf]").forEach(i=>i.addEventListener(i.tagName==="INPUT"?"input":"change",()=>{ f[i.dataset.mf]=i.value; if(i.tagName==="INPUT"){ const pos=i.selectionStart; render(); const n=document.querySelector('[data-mf="q"]'); if(n){ n.focus(); n.setSelectionRange(pos,pos); } } else render(); }));
+  el.querySelectorAll("[data-mv]").forEach(b=>b.onclick=()=>{ f.view=b.dataset.mv; render(); });
+  el.querySelectorAll("[data-mxm]").forEach(b=>b.onclick=()=>{ Object.assign(f,{view:"docs",q:b.dataset.mxm,st:"All statuses",cat:"All categories",atype:"All asset types",yr:"All years"}); render(); });
+  { const t=el.querySelector("#tTags"); if(t&&untagged) t.onclick=()=>{ Object.assign(f,{view:"docs",st:"Needs tags"}); render(); }; }
+  { const t=el.querySelector("#tCov"); if(t&&cov.length) t.onclick=()=>{ f.view="cov"; render(); }; }
   el.querySelectorAll("[data-open]").forEach(a=>a.onclick=e=>e.stopPropagation());
   el.querySelectorAll("[data-mx]").forEach(r=>r.onclick=()=>mxDetail(r.dataset.mx));
   bindDocsTabs(el);
   const up=el.querySelector("#mxUp"); if(up) up.onclick=()=>mxUpload();
 }
-/* shared tag fields for upload and edit: country, asset type, machine, category, date, notes */
-function mxTagFields(d){
+/* tags shared by upload and edit; the document date is per file on upload, so it is left out there */
+function mxTagFields(d,upload){
   const ctry=d.country||(COUNTRY&&COUNTRY!=="All countries"?COUNTRY:defCountry());
   return `<label>Country<select name="country">${countryList().map(c=>`<option value="${esc(c)}" ${c===ctry?"selected":""}>${esc(countryName(c))}</option>`).join("")}</select></label>
   <label>Category<select name="category">${opts(MX_CATS,d.category||MX_CATS[0])}</select></label>
-  <label>Asset type <span class="muted">(optional)</span><select name="machineType"></select></label>
-  <label>Machine <span class="muted">(optional)</span><select name="machineId"></select></label>
-  <label>Document date <span class="muted">(optional)</span><input type="date" name="docDate" value="${esc(d.docDate||"")}"></label>
+  <label>Asset type <span class="muted">(required)</span><select name="machineType"></select></label>
+  <label>Machine <span class="muted">(or leave as all of the type)</span><select name="machineId"></select></label>
+  ${upload?"":`<label>Document date <span class="muted">(required)</span><input type="date" name="docDate" value="${esc(d.docDate||"")}"></label>`}
   <label class="full">Notes <span class="muted">(optional)</span><textarea name="notes" placeholder="e.g. Annual overhaul by vendor, includes belt replacement">${esc(d.notes||"")}</textarea></label>`; }
 function mxBindTags(md,d){
   const cs=md.querySelector('[name="country"]'), ts=md.querySelector('[name="machineType"]'), ms=md.querySelector('[name="machineId"]');
   let curT=d.machineType||((d.machineId&&M(d.machineId))||{}).type||"", curM=d.machineId||"";
   const fill=()=>{ const live=D.machines.filter(m=>isLive(m)&&(m.country||countryOfSite(m.site))===cs.value);
     const types=[...new Set(live.map(m=>m.type).filter(Boolean))].sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b)); if(curT&&!types.includes(curT)) types.push(curT);
-    ts.innerHTML=`<option value="">Not tied to an asset type</option>`+types.map(t=>`<option ${t===curT?"selected":""}>${esc(t)}</option>`).join("");
+    ts.innerHTML=`<option value="">Choose the asset type…</option>`+types.map(t=>`<option ${t===curT?"selected":""}>${esc(t)}</option>`).join("");
     const mm=live.filter(m=>!curT||m.type===curT).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
-    ms.innerHTML=`<option value="">${curT?"All "+esc(curT)+" machines":"Not tied to a machine"}</option>`+mm.map(m=>`<option value="${esc(m.id)}" ${m.id===curM?"selected":""}>${esc(m.id)} · ${esc(m.name||"")}</option>`).join("")+(curM&&!mm.some(m=>m.id===curM)?`<option value="${esc(curM)}" selected>${esc(curM)}</option>`:""); };
+    ms.innerHTML=`<option value="">${curT?"All "+esc(curT)+" machines":"Choose a type first, or pick a machine"}</option>`+mm.map(m=>`<option value="${esc(m.id)}" ${m.id===curM?"selected":""}>${esc(m.id)} · ${esc(m.name||"")}</option>`).join("")+(curM&&!mm.some(m=>m.id===curM)?`<option value="${esc(curM)}" selected>${esc(curM)}</option>`:""); };
   cs.onchange=()=>{ curT=""; curM=""; fill(); }; ts.onchange=()=>{ curT=ts.value; curM=""; fill(); }; ms.onchange=()=>{ curM=ms.value; if(curM&&!curT){ curT=(M(curM)||{}).type||""; fill(); } };
   fill();
-  return ()=>{ const mid=ms.value||null; const m=mid&&M(mid); return {country:cs.value,category:val(md,"category"),machineType:(m&&m.type)||ts.value||null,machineId:mid,docDate:val(md,"docDate")||null,notes:val(md,"notes")}; };
+  return ()=>{ const mid=ms.value||null; const m=mid&&M(mid); const t={country:cs.value,category:val(md,"category"),machineType:(m&&m.type)||ts.value||null,machineId:mid,notes:val(md,"notes")};
+    const dd=md.querySelector('[name="docDate"]'); if(dd) t.docDate=dd.value||null; return t; };
 }
+const mxTagProblem = t => !t.machineType?"Choose the asset type (or a machine)":("docDate" in t&&!t.docDate)?"Set the document date":"";
 function mxUpload(){
   if(!mxCanAdd()){ toast("You don't have permission to upload documents"); return; }
   let files=[];
-  modal(`<h3>Upload to MX Libraries</h3><p class="small muted" style="margin-top:-6px">PDFs are stored exactly as they are. Pick one or many; the tags below apply to all of them, and each title can be changed.</p>
+  modal(`<h3>Upload to MX Libraries</h3><p class="small muted" style="margin-top:-6px">PDFs are stored exactly as they are. The tags below apply to every file; each file needs its own title and document date (taken from the file name when it has one).</p>
   <div class="form"><label class="full">PDF files<input type="file" id="mxFiles" accept="application/pdf,.pdf" multiple></label>
-  <div class="full" id="mxList"></div>${mxTagFields({})}</div>
+  <div class="full" id="mxList"></div>${mxTagFields({},true)}</div>
   <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok" disabled>Upload</button></div>`,md=>{
     const getTags=mxBindTags(md,{}); const ok=md.querySelector("#ok"), host=md.querySelector("#mxList"), inp=md.querySelector("#mxFiles");
-    const draw=()=>{ host.innerHTML=files.length?`<div class="tablewrap"><table><tr><th>Title</th><th>File</th><th class="num">Size</th><th></th></tr>${files.map((x,i)=>`<tr><td><input data-mxt="${i}" value="${esc(x.title)}" style="width:100%"></td><td class="small" style="word-break:break-all">${esc(x.file.name)}${x.err?`<br><span class="s-crit">${esc(x.err)}</span>`:""}</td><td class="num">${fmtSize(x.file.size)}</td><td><button class="btn sm" data-mxx="${i}">✕</button></td></tr>`).join("")}</table></div>`:"";
+    const draw=()=>{ host.innerHTML=files.length?`<div class="tablewrap"><table><tr><th>Title</th><th>Document date</th><th>File</th><th class="num">Size</th><th></th></tr>${files.map((x,i)=>`<tr><td><input data-mxt="${i}" value="${esc(x.title)}" style="width:100%;min-width:160px"></td><td><input type="date" data-mxd="${i}" value="${esc(x.date)}"></td><td class="small" style="word-break:break-all">${esc(x.file.name)}${x.err?`<br><span class="s-crit">${esc(x.err)}</span>`:""}</td><td class="num">${fmtSize(x.file.size)}</td><td><button class="btn sm" data-mxx="${i}">✕</button></td></tr>`).join("")}</table></div>${files.filter(x=>!x.err).length>1?`<div class="row small" style="gap:6px;margin-top:6px;align-items:center">Same date for all: <input type="date" id="mxAllD" style="width:auto"></div>`:""}`:"";
       host.querySelectorAll("[data-mxt]").forEach(t=>t.oninput=()=>files[+t.dataset.mxt].title=t.value);
+      host.querySelectorAll("[data-mxd]").forEach(t=>t.onchange=()=>{ files[+t.dataset.mxd].date=t.value; });
       host.querySelectorAll("[data-mxx]").forEach(b=>b.onclick=()=>{ files.splice(+b.dataset.mxx,1); draw(); });
+      const ad=host.querySelector("#mxAllD"); if(ad) ad.onchange=()=>{ if(ad.value){ files.forEach(x=>x.date=ad.value); draw(); } };
       const good=files.filter(x=>!x.err).length; ok.disabled=!good; ok.textContent=good>1?`Upload ${good} PDFs`:"Upload"; };
-    inp.onchange=()=>{ for(const fl of inp.files){ const isPdf=/\.pdf$/i.test(fl.name)||fl.type==="application/pdf"; files.push({file:fl,title:mxTitleOf(fl.name),err:!isPdf?"Not a PDF":fl.size>20*1024*1024?"Over 20 MB, too large to upload":""}); } inp.value=""; draw(); };
+    inp.onchange=()=>{ for(const fl of inp.files){ const isPdf=/\.pdf$/i.test(fl.name)||fl.type==="application/pdf"; files.push({file:fl,title:mxTitleOf(fl.name),date:mxDateGuess(fl.name),err:!isPdf?"Not a PDF":fl.size>20*1024*1024?"Over 20 MB, too large to upload":""}); } inp.value=""; draw(); };
     ok.onclick=busy(ok,async()=>{ const tags=getTags(); const todo=files.filter(x=>!x.err); if(!todo.length) return;
+      const pb=mxTagProblem(tags); if(pb){ toast(pb); return; }
+      const nodate=todo.filter(x=>!x.date); if(nodate.length){ toast(`Set the document date for ${nodate.length===1?nodate[0].file.name:nodate.length+" files"}`); return; }
       const now=new Date().toISOString(), ops=[]; let k=0, failed=0;
       for(const x of todo){ ok.textContent=`Uploading ${++k} of ${todo.length}…`; const r=await uploadFile(x.file); if(!r){ failed++; x.err="Upload failed"; continue; }
         const id="MXL-"+Date.now().toString(36).toUpperCase()+Math.random().toString(36).slice(2,6).toUpperCase();
-        ops.push(setDoc("mxlib/"+id,Object.assign({title:(x.title||"").trim()||mxTitleOf(x.file.name),file:r.id,filename:x.file.name,size:x.file.size,uploadedBy:ME,uploadedAt:now},tags))); x.done=true; }
+        ops.push(setDoc("mxlib/"+id,Object.assign({title:(x.title||"").trim()||mxTitleOf(x.file.name),file:r.id,filename:x.file.name,size:x.file.size,docDate:x.date,uploadedBy:ME,uploadedAt:now},tags))); x.done=true; }
       files=files.filter(x=>!x.done);
       if(ops.length&&await save(ops,`${ops.length} document${ops.length===1?"":"s"} added to MX Libraries${failed?` (${failed} failed)`:""}`)){ if(!files.length){ closeModal(); vWI.sec="mx"; render(); return; } }
       draw(); });
   }); }
+function mxOpenWi(id){ const w=WI(id); if(!w||!wiVisible(w)){ toast(id+" is a draft you can't open yet"); return; } wiDetail(id); }
 function mxDetail(id){
   const d=MX(id); if(!d){ toast("That document isn't available"); return; }
+  const st=mxState(d), w=mxWi(d), gaps=mxGaps(d), canConv=mxCanAdd()&&!w;
   modal(`<h3>📄 ${esc(d.title||d.filename)}</h3>
+  ${st.k==="sup"?`<div class="banner small">${pill("s-mute","Superseded")} This job now has a standard procedure: <a href="#" data-wio="${esc(w.id)}"><b>${esc(w.id)}</b> ${esc(w.title||"")}</a> (Rev ${w.rev||1}). Follow the work instruction; this PDF is kept as the record.</div>`
+    :st.k==="conv"?`<div class="banner small">${pill("s-warn","Being converted")} Draft work instruction <a href="#" data-wio="${esc(w.id)}"><b>${esc(w.id)}</b></a> was started from this document. It's marked superseded once that is published.</div>`
+    :gaps.length?`<div class="banner small">${pill("s-crit","Needs tags")} Missing ${esc(gaps.join(", "))}. Add ${gaps.length>1?"them":"it"} with <b>Edit details</b> so this document shows up in filters and coverage.</div>`:""}
   <div class="kvgrid"><div>File</div><div style="word-break:break-all">${esc(d.filename||"")} · ${fmtSize(d.size)}</div><div>Category</div><div>${esc(d.category||"—")}</div>
-  <div>Asset</div><div>${esc(mxAsset(d))||'<span class="muted">Not tied to an asset</span>'}</div><div>Country</div><div>${esc(countryName(d.country)||"—")}</div>
-  <div>Document date</div><div>${d.docDate?esc(fmtD(d.docDate)+" "+String(d.docDate).slice(0,4)):'<span class="muted">—</span>'}</div>${d.notes?`<div>Notes</div><div style="white-space:pre-line">${esc(d.notes)}</div>`:""}
+  <div>Asset</div><div>${esc(mxAsset(d))||'<span class="s-crit">Not set</span>'}</div><div>Country</div><div>${esc(countryName(d.country)||"—")}</div>
+  <div>Document date</div><div>${d.docDate?esc(fmtD(d.docDate)+" "+String(d.docDate).slice(0,4)):'<span class="s-crit">Not set</span>'}</div>${d.notes?`<div>Notes</div><div style="white-space:pre-line">${esc(d.notes)}</div>`:""}
+  ${w?`<div>Work instruction</div><div><a href="#" data-wio="${esc(w.id)}">${esc(w.id)}</a> · ${pill(WI_ST_CLS[w.status]||"s-mute",w.status||"Draft")}${d.linkedBy?` <span class="small muted">· linked ${fmtD(String(d.linkedAt||"").slice(0,10))} by ${esc(nameOf(d.linkedBy))}</span>`:""}</div>`:""}
   <div>Uploaded</div><div>${fmtT(d.uploadedAt)} by ${esc(nameOf(d.uploadedBy))}</div>${d.updatedAt?`<div>Last edited</div><div>${fmtT(d.updatedAt)} by ${esc(nameOf(d.updatedBy))}</div>`:""}</div>
-  <div class="actions">${mxCanEdit(d)?'<button class="btn" id="mxDel" style="margin-right:auto">Delete</button><button class="btn" id="mxEd">Edit details</button>':""}<button class="btn" data-close>Close</button><a class="btn primary" href="${esc(blobUrl(d))}" target="_blank" rel="noopener">Open PDF</a></div>`,md=>{
+  <div class="actions">${mxCanEdit(d)?'<button class="btn" id="mxDel" style="margin-right:auto">Delete</button><button class="btn" id="mxEd">Edit details</button>':""}${d.wiId&&can("wiEdit")?'<button class="btn" id="mxUnl">Unlink work instruction</button>':""}${canConv?'<button class="btn" id="mxCv">Convert to work instruction</button>':""}<button class="btn" data-close>Close</button><a class="btn primary" href="${esc(blobUrl(d))}" target="_blank" rel="noopener">Open PDF</a></div>`,md=>{
+    md.querySelectorAll("[data-wio]").forEach(a=>a.onclick=e=>{ e.preventDefault(); mxOpenWi(a.dataset.wio); });
     const e=md.querySelector("#mxEd"); if(e) e.onclick=()=>mxEdit(id);
+    const cv=md.querySelector("#mxCv"); if(cv) cv.onclick=()=>mxConvert(id);
+    const ul=md.querySelector("#mxUnl"); if(ul) ul.onclick=busy(ul,async()=>{ if(!confirm(`Unlink ${d.wiId} from this document? The PDF goes back to being a reference document that isn't converted.`)) return;
+      const patch={wiId:null,linkedAt:null,linkedBy:null}; if(await save([updDoc("mxlib/"+id,patch)],`Unlinked ${d.wiId} from ${d.title||d.filename}`)){ Object.assign(d,patch); mxDetail(id); } });
     const x=md.querySelector("#mxDel"); if(x) x.onclick=busy(x,async()=>{ if(!confirm(`Delete "${d.title||d.filename}" from MX Libraries? The PDF is removed and can't be recovered.`)) return;
       if(await save([delDoc("mxlib/"+id)],`Deleted ${d.title||d.filename} from MX Libraries`)){ try{ const a=await getAssets(); if(a&&d.file) await a.delete(d.file); }catch(err){} closeModal(); render(); } });
   }); }
@@ -3628,7 +3673,41 @@ function mxEdit(id){
   <div class="actions"><button class="btn" id="bk">Back</button><button class="btn primary" id="ok">Save</button></div>`,md=>{
     const getTags=mxBindTags(md,d); md.querySelector("#bk").onclick=()=>mxDetail(id);
     const ok=md.querySelector("#ok"); ok.onclick=busy(ok,async()=>{ const title=val(md,"title"); if(!title){ toast("Give the document a title"); return; }
-      const patch=Object.assign({title},getTags(),{updatedBy:ME,updatedAt:new Date().toISOString()}); if(await save([updDoc("mxlib/"+id,patch)],"Document details saved")){ Object.assign(d,patch); mxDetail(id); } });
+      const t=getTags(), pb=mxTagProblem(t); if(pb){ toast(pb); return; }
+      const patch=Object.assign({title},t,{updatedBy:ME,updatedAt:new Date().toISOString()}); if(await save([updDoc("mxlib/"+id,patch)],"Document details saved")){ Object.assign(d,patch); mxDetail(id); } });
+  }); }
+/* old document → work instruction: start a draft from it, or link it to a WI that already covers the job */
+function mxConvert(id){
+  const d=MX(id); if(!d) return; if(!mxCanAdd()){ toast("You don't have permission to draft work instructions"); return; }
+  const gaps=mxGaps(d).filter(g=>g!=="category"); if(gaps.length){ toast("Add the "+gaps.join(" and ")+" first"); mxEdit(id); return; }
+  const m0=d.machineId&&M(d.machineId), type=(m0&&m0.type)||d.machineType;
+  const rep=m0||D.machines.filter(m=>isLive(m)&&m.type===type&&(m.country||countryOfSite(m.site))===d.country).sort((a,b)=>String(a.id).localeCompare(String(b.id)))[0];
+  if(!rep){ toast(`No live ${type} machine in ${countryName(d.country)} to attach the work instruction to`); return; }
+  const cands=D.wis.filter(wi=>wi.status!=="Archived"&&wiVisible(wi)&&(wi.machineId===rep.id||(wi.allOfType&&wi.machineType===type)||(!m0&&wi.machineType===type)))
+    .sort((a,b)=>(a.status==="Published"?0:1)-(b.status==="Published"?0:1)||String(a.title).localeCompare(String(b.title)));
+  const kind=/checklist|maintenance|service/i.test(d.category||"")?"PM":"Both";
+  modal(`<h3>Convert to work instruction</h3><p class="small muted" style="margin-top:-6px">${esc(d.title)} · ${esc(mxAsset(d))}</p>
+  <div class="form"><label class="full" style="flex-direction:row;align-items:center;gap:8px;display:flex"><input type="radio" name="how" value="new" checked style="width:auto"> Start a new work instruction draft from this document</label>
+  ${cands.length?`<label class="full" style="flex-direction:row;align-items:center;gap:8px;display:flex"><input type="radio" name="how" value="link" style="width:auto"> This job already has a work instruction: link to it</label>`:""}
+  <label class="full" data-cv="new">Title<input name="title" value="${esc(d.title||"")}"></label>
+  <label data-cv="new">Type<select name="kind">${WI_KINDS.map(([v,l])=>`<option value="${v}" ${v===kind?"selected":""}>${l}</option>`).join("")}</select></label>
+  <label data-cv="new">Asset<input value="${esc(m0?rep.id+" · "+(rep.name||""):"All "+type+" machines")}" disabled></label>
+  ${cands.length?`<label class="full" data-cv="link" style="display:none">Work instruction<select name="wi">${cands.map(wi=>`<option value="${esc(wi.id)}">${esc(wi.id)} · ${esc(wi.title||"")} (${esc(wi.status||"Draft")}${wi.rev?" Rev "+wi.rev:""})</option>`).join("")}</select></label>`:""}
+  <p class="full small muted" style="margin:0">The PDF stays in MX Libraries as the record. Once the work instruction is published, this document is marked <b>superseded</b> so technicians follow the standard procedure instead.</p></div>
+  <div class="actions"><button class="btn" id="bk">Back</button><button class="btn primary" id="ok">Create draft</button></div>`,md=>{
+    md.querySelector("#bk").onclick=()=>mxDetail(id); const ok=md.querySelector("#ok");
+    const how=()=>(md.querySelector('[name="how"]:checked')||{}).value||"new";
+    md.querySelectorAll('[name="how"]').forEach(r=>r.onchange=()=>{ md.querySelectorAll("[data-cv]").forEach(x=>x.style.display=x.dataset.cv===how()?"":"none"); ok.textContent=how()==="new"?"Create draft":"Link"; });
+    ok.onclick=busy(ok,async()=>{ const now=new Date().toISOString(); const link={wiId:null,linkedAt:now,linkedBy:ME};
+      if(how()==="link"){ const wid=val(md,"wi"); const w=WI(wid); if(!w){ toast("Choose the work instruction"); return; } link.wiId=wid;
+        if(await save([updDoc("mxlib/"+id,link)],`${d.title} linked to ${wid}${w.status==="Published"?" and marked superseded":""}`)){ Object.assign(d,link); mxDetail(id); } return; }
+      const title=val(md,"title"); if(!title){ toast("Give the work instruction a title"); return; }
+      const nid=genId("WI"); link.wiId=nid;
+      const desc=[d.notes||"",`Drafted from the MX Libraries document "${d.title}"${d.docDate?" dated "+fmtD(d.docDate)+" "+String(d.docDate).slice(0,4):""}. Open the source document from this work instruction, write the procedure out as numbered steps, add safety notes, then publish. Publishing marks the PDF as superseded.`].filter(Boolean).join("\n\n");
+      const data={title,kind:val(md,"kind"),machineId:rep.id,machineType:rep.type||"",machineLabel:rep.id+" · "+(rep.name||""),country:rep.country||countryOfSite(rep.site),allOfType:!m0,component:null,componentName:null,
+        description:desc,safety:"",steps:[{t:`Write out the procedure from the source document "${d.title}" as numbered steps.`,photos:[]}],status:"Draft",rev:0,sourceMx:d.id,createdAt:now,createdBy:ME,updatedAt:now,updatedBy:ME};
+      if(!await save([setDoc("wis/"+nid,data),updDoc("mxlib/"+id,link)],`${nid} drafted from ${d.title}`)) return;
+      Object.assign(d,link); closeModal(); for(let i=0;i<30&&!WI(nid);i++) await new Promise(r=>setTimeout(r,100)); wiForm(nid); });
   }); }
 
 function wiDetail(id,backWo){
@@ -3637,7 +3716,7 @@ function wiDetail(id,backWo){
   modal(`<h3>${esc(wi.title)}</h3>
   <p class="small muted" style="margin-top:-6px">${esc(wi.id)} · ${pill(WI_ST_CLS[wi.status]||"s-mute",wi.status||"Draft")} ${wi.rev?`<b>Rev ${wi.rev}</b>`:"Not published yet"}</p>
   <div class="kvgrid"><div>Asset</div><div>${esc(wiAsset(wi))}${wi.allOfType&&M(wi.machineId)?` <span class="small muted">· written on ${esc(wi.machineId)}</span>`:""}</div><div>Sub-module / component</div><div>${esc(wiComp(wi))}</div><div>Type</div><div>${esc(wiKindLabel(wi.kind))}</div>
-  <div>Last updated</div><div>${fmtT(wi.updatedAt||wi.createdAt)} by ${esc(nameOf(wi.updatedBy||wi.createdBy))}</div>${wi.sourceWo?`<div>Drafted from</div><div>${D.wos.some(x=>x.id===wi.sourceWo)?`<a href="#" id="srcWo">${esc(wi.sourceWo)}</a>`:esc(wi.sourceWo)} <span class="small muted">· completed work order</span></div>`:""}</div>
+  <div>Last updated</div><div>${fmtT(wi.updatedAt||wi.createdAt)} by ${esc(nameOf(wi.updatedBy||wi.createdBy))}</div>${wi.sourceWo?`<div>Drafted from</div><div>${D.wos.some(x=>x.id===wi.sourceWo)?`<a href="#" id="srcWo">${esc(wi.sourceWo)}</a>`:esc(wi.sourceWo)} <span class="small muted">· completed work order</span></div>`:""}${(()=>{ const src=D.mxlib.filter(x=>x.wiId===wi.id); return src.length?`<div>Source document${src.length>1?"s":""}</div><div>${src.map(x=>`📄 <a href="${esc(blobUrl(x))}" target="_blank" rel="noopener">${esc(x.title||x.filename)}</a>${x.docDate?` <span class="small muted">${esc(fmtD(x.docDate)+" "+String(x.docDate).slice(0,4))}</span>`:""}`).join("<br>")}<br><span class="small muted">MX Libraries · ${wi.status==="Published"?"marked superseded by this work instruction":"marked superseded once this is published"}</span></div>`:""; })()}</div>
   <h3 style="margin-top:10px">Description of job</h3><div class="tx" style="white-space:pre-wrap">${esc(wi.description)}</div>
   ${wi.safety?`<div class="wisafe"><b>⚠️ Safety &amp; precautions</b><div style="white-space:pre-wrap">${esc(wi.safety)}</div></div>`:""}
   <h3 style="margin-top:14px">Procedure <span class="small muted">${(wi.steps||[]).length} steps</span></h3>${wiStepsHtml(wi)}
