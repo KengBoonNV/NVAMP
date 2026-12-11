@@ -3549,8 +3549,10 @@ const MX_CATS=["Maintenance record","Service report","Inspection / checklist","M
 const MX = id => D.mxlib.find(x=>x.id===id);
 const mxCanAdd = () => can("wiEdit")||can("wiDraft");
 const mxCanEdit = d => can("wiEdit")||(d&&d.uploadedBy===ME);
-const mxInScope = d => { const m=d.machineId&&M(d.machineId); if(m) return inSite(m); if(SITE!=="All sites") return countryOfSite(SITE)===d.country; return inCountry(d.country); };
-const mxAsset = d => { const m=d.machineId&&M(d.machineId); return m?m.name+" · "+m.id:d.machineId?d.machineId:d.machineType?"All "+d.machineType+" machines":""; };
+const MX_ALL="ALL";
+const mxCountryName = c => c===MX_ALL?"All countries":countryName(c);
+const mxInScope = d => { const m=d.machineId&&M(d.machineId); if(m) return inSite(m); if(d.country===MX_ALL) return true; if(SITE!=="All sites") return countryOfSite(SITE)===d.country; return inCountry(d.country); };
+const mxAsset = d => { const m=d.machineId&&M(d.machineId); return m?m.name+" · "+m.id:d.machineId?d.machineId:d.machineType?"All "+d.machineType+" machines"+(d.country===MX_ALL?" · all countries":""):""; };
 const mxlTypeOf = d => { const m=d.machineId&&M(d.machineId); return m?m.type:d.machineType||""; };
 const fmtSize = n => !n?"—":n<1024*1024?Math.max(1,Math.round(n/1024))+" KB":(n/1024/1024).toFixed(1)+" MB";
 const mxTitleOf = name => String(name||"Document").replace(/\.pdf$/i,"").replace(/[_]+/g," ").trim()||"Document";
@@ -3565,7 +3567,7 @@ const wiCovers = m => D.wis.some(wi=>wi.status==="Published"&&wiAppliesTo(wi,m))
 /* machines that have MX documents (their own, or for their whole asset type) but no published work instruction */
 function mxCoverage(scoped){ const since=iso(addDays(new Date(),-365));
   return D.machines.filter(m=>isLive(m)&&inSite(m)).map(m=>{ const c=m.country||countryOfSite(m.site);
-    const docs=scoped.filter(d=>d.machineId===m.id||(!d.machineId&&!!d.machineType&&d.machineType===m.type&&d.country===c)); if(!docs.length||wiCovers(m)) return null;
+    const docs=scoped.filter(d=>d.machineId===m.id||(!d.machineId&&!!d.machineType&&normType(d.machineType)===normType(m.type)&&(d.country===MX_ALL||d.country===c))); if(!docs.length||wiCovers(m)) return null;
     return {m,docs,own:docs.filter(d=>d.machineId===m.id).length,latest:docs.map(d=>d.docDate||"").sort().pop()||"",conv:docs.filter(d=>mxState(d).k==="conv").length,
       wos:D.wos.filter(w=>w.machineId===m.id&&String(w.created||"").slice(0,10)>=since).length}; }).filter(Boolean)
     .sort((a,b)=>b.wos-a.wos||b.docs.length-a.docs.length||String(a.m.id).localeCompare(String(b.m.id))); }
@@ -3590,7 +3592,7 @@ function vMX(el){
   <div class="filters"><div class="segbar" style="margin:0"><button data-mv="docs" class="${view==="docs"?"on":""}">Documents</button><button data-mv="cov" class="${view==="cov"?"on":""}">Needs a work instruction (${cov.length})</button></div>
   ${view==="docs"?`<input data-mf="q" placeholder="Search title, file, asset, notes…" value="${esc(f.q)}" style="min-width:220px"><select data-mf="st">${opts(MX_ST_F.map(x=>x[0]),f.st)}</select><select data-mf="cat">${opts(["All categories",...MX_CATS],f.cat)}</select><select data-mf="atype">${opts(["All asset types",...types],f.atype)}</select>${years.length?`<select data-mf="yr">${opts(["All years",...years],f.yr)}</select>`:""}<span class="small muted">${list.length} shown</span>`:`<span class="small muted">Busiest machines first (work orders in the last 12 months) · start standardising there</span>`}</div>
   ${view==="docs"?`<div class="card"><div class="tablewrap"><table><tr><th>Document</th><th>Asset</th><th>Category</th><th>Document date</th><th>Status</th><th class="num">Size</th><th>Uploaded</th><th></th></tr>
-  ${list.map(d=>{ const st=mxState(d); return `<tr class="click ${st.k==="sup"?"muted":""}" data-mx="${esc(d.id)}"><td><b>📄 ${esc(d.title||d.filename)}</b><br><span class="small muted" style="word-break:break-all">${esc(d.filename||"")}</span></td><td>${esc(mxAsset(d))||'<span class="s-crit small">Not set</span>'}<br><span class="small muted">${esc(countryName(d.country)||"")}</span></td><td>${esc(d.category||"")}</td><td class="nowrap">${d.docDate?esc(fmtD(d.docDate)+" "+String(d.docDate).slice(0,4)):'<span class="s-crit small">Not set</span>'}</td><td>${st.label?pill(st.cls,st.label):'<span class="muted small">Reference</span>'}</td><td class="num">${fmtSize(d.size)}</td><td class="small">${fmtD(String(d.uploadedAt||"").slice(0,10))}<br><span class="muted">${esc(nameOf(d.uploadedBy))}</span></td><td><a class="btn sm" href="${esc(blobUrl(d))}" target="_blank" rel="noopener" data-open>Open</a></td></tr>`; }).join("")}</table>
+  ${list.map(d=>{ const st=mxState(d); return `<tr class="click ${st.k==="sup"?"muted":""}" data-mx="${esc(d.id)}"><td><b>📄 ${esc(d.title||d.filename)}</b><br><span class="small muted" style="word-break:break-all">${esc(d.filename||"")}</span></td><td>${esc(mxAsset(d))||'<span class="s-crit small">Not set</span>'}<br><span class="small muted">${esc(mxCountryName(d.country)||"")}</span></td><td>${esc(d.category||"")}</td><td class="nowrap">${d.docDate?esc(fmtD(d.docDate)+" "+String(d.docDate).slice(0,4)):'<span class="s-crit small">Not set</span>'}</td><td>${st.label?pill(st.cls,st.label):'<span class="muted small">Reference</span>'}</td><td class="num">${fmtSize(d.size)}</td><td class="small">${fmtD(String(d.uploadedAt||"").slice(0,10))}<br><span class="muted">${esc(nameOf(d.uploadedBy))}</span></td><td><a class="btn sm" href="${esc(blobUrl(d))}" target="_blank" rel="noopener" data-open>Open</a></td></tr>`; }).join("")}</table>
   ${list.length?"":`<div class="empty">${CONN==="connecting"?"Loading…":scoped.length?"No documents match":mxCanAdd()?"No documents yet. Use + Upload PDFs to add documentation from MaintainX.":"No documents yet."}</div>`}</div></div>`
   :`<div class="card"><div class="tablewrap"><table><tr><th>Machine</th><th>Type</th><th class="num">Work orders (12 mo)</th><th class="num">MX documents</th><th>Latest document</th><th>Progress</th><th></th></tr>
   ${cov.map(r=>`<tr><td><b>${esc(r.m.id)}</b><br><span class="small muted">${esc(r.m.name||"")}${r.m.site?" · "+esc(r.m.site):""}</span></td><td>${esc(r.m.type||"")}</td><td class="num">${r.wos}</td><td class="num">${r.docs.length}${r.docs.length>r.own?` <span class="small muted">(${r.docs.length-r.own} for all ${esc(r.m.type)})</span>`:""}</td><td class="nowrap">${r.latest?esc(fmtD(r.latest)+" "+r.latest.slice(0,4)):'<span class="muted">—</span>'}</td><td>${r.conv?pill("s-warn",r.conv+" being converted"):'<span class="muted small">Not started</span>'}</td><td><button class="btn sm" data-mxm="${esc(r.m.id)}">Review documents</button></td></tr>`).join("")}</table>
@@ -3608,7 +3610,7 @@ function vMX(el){
 /* tags shared by upload and edit; the document date is per file on upload, so it is left out there */
 function mxTagFields(d,upload){
   const ctry=d.country||(COUNTRY&&COUNTRY!=="All countries"?COUNTRY:defCountry());
-  return `<label>Country<select name="country">${countryList().map(c=>`<option value="${esc(c)}" ${c===ctry?"selected":""}>${esc(countryName(c))}</option>`).join("")}</select></label>
+  return `<label>Country<select name="country"><option value="${MX_ALL}" ${ctry===MX_ALL?"selected":""}>All countries</option>${countryList().map(c=>`<option value="${esc(c)}" ${c===ctry?"selected":""}>${esc(countryName(c))}</option>`).join("")}</select></label>
   <label>Category<select name="category">${opts(MX_CATS,d.category||MX_CATS[0])}</select></label>
   <label>Asset type <span class="muted">(required)</span><select name="machineType"></select></label>
   <label>Machine <span class="muted">(or leave as all of the type)</span><select name="machineId"></select></label>
@@ -3617,14 +3619,15 @@ function mxTagFields(d,upload){
 function mxBindTags(md,d){
   const cs=md.querySelector('[name="country"]'), ts=md.querySelector('[name="machineType"]'), ms=md.querySelector('[name="machineId"]');
   let curT=d.machineType||((d.machineId&&M(d.machineId))||{}).type||"", curM=d.machineId||"";
-  const fill=()=>{ const live=D.machines.filter(m=>isLive(m)&&(m.country||countryOfSite(m.site))===cs.value);
-    const types=[...new Set(live.map(m=>m.type).filter(Boolean))].sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b)); if(curT&&!types.includes(curT)) types.push(curT);
+  const fill=()=>{ const all=cs.value===MX_ALL; const live=D.machines.filter(m=>isLive(m)&&(all||(m.country||countryOfSite(m.site))===cs.value));
+    const seen=new Set(); const types=live.map(m=>m.type).filter(t=>t&&!seen.has(normType(t))&&seen.add(normType(t))).sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b)); if(curT&&!types.includes(curT)) types.push(curT);
     ts.innerHTML=`<option value="">Choose the asset type…</option>`+types.map(t=>`<option ${t===curT?"selected":""}>${esc(t)}</option>`).join("");
-    const mm=live.filter(m=>!curT||m.type===curT).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    const mm=live.filter(m=>!curT||normType(m.type)===normType(curT)).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    ms.disabled=all; if(all){ ms.innerHTML=`<option value="">${curT?"All "+esc(curT)+" machines in every country":"All machines of the type, in every country"}</option>`; return; }
     ms.innerHTML=`<option value="">${curT?"All "+esc(curT)+" machines":"Choose a type first, or pick a machine"}</option>`+mm.map(m=>`<option value="${esc(m.id)}" ${m.id===curM?"selected":""}>${esc(m.id)} · ${esc(m.name||"")}</option>`).join("")+(curM&&!mm.some(m=>m.id===curM)?`<option value="${esc(curM)}" selected>${esc(curM)}</option>`:""); };
   cs.onchange=()=>{ curT=""; curM=""; fill(); }; ts.onchange=()=>{ curT=ts.value; curM=""; fill(); }; ms.onchange=()=>{ curM=ms.value; if(curM&&!curT){ curT=(M(curM)||{}).type||""; fill(); } };
   fill();
-  return ()=>{ const mid=ms.value||null; const m=mid&&M(mid); const t={country:cs.value,category:val(md,"category"),machineType:(m&&m.type)||ts.value||null,machineId:mid,notes:val(md,"notes")};
+  return ()=>{ const mid=cs.value===MX_ALL?null:(ms.value||null); const m=mid&&M(mid); const t={country:cs.value,category:val(md,"category"),machineType:(m&&m.type)||ts.value||null,machineId:mid,notes:val(md,"notes")};
     const dd=md.querySelector('[name="docDate"]'); if(dd) t.docDate=dd.value||null; return t; };
 }
 const mxTagProblem = t => !t.machineType?"Choose the asset type (or a machine)":("docDate" in t&&!t.docDate)?"Set the document date":"";
@@ -3663,7 +3666,7 @@ function mxDetail(id){
     :st.k==="conv"?`<div class="banner small">${pill("s-warn","Being converted")} Draft work instruction <a href="#" data-wio="${esc(w.id)}"><b>${esc(w.id)}</b></a> was started from this document. It's marked superseded once that is published.</div>`
     :gaps.length?`<div class="banner small">${pill("s-crit","Needs tags")} Missing ${esc(gaps.join(", "))}. Add ${gaps.length>1?"them":"it"} with <b>Edit details</b> so this document shows up in filters and coverage.</div>`:""}
   <div class="kvgrid"><div>File</div><div style="word-break:break-all">${esc(d.filename||"")} · ${fmtSize(d.size)}</div><div>Category</div><div>${esc(d.category||"—")}</div>
-  <div>Asset</div><div>${esc(mxAsset(d))||'<span class="s-crit">Not set</span>'}</div><div>Country</div><div>${esc(countryName(d.country)||"—")}</div>
+  <div>Asset</div><div>${esc(mxAsset(d))||'<span class="s-crit">Not set</span>'}</div><div>Country</div><div>${esc(mxCountryName(d.country)||"—")}</div>
   <div>Document date</div><div>${d.docDate?esc(fmtD(d.docDate)+" "+String(d.docDate).slice(0,4)):'<span class="s-crit">Not set</span>'}</div>${d.notes?`<div>Notes</div><div style="white-space:pre-line">${esc(d.notes)}</div>`:""}
   ${w?`<div>Work instruction</div><div><a href="#" data-wio="${esc(w.id)}">${esc(w.id)}</a> · ${pill(WI_ST_CLS[w.status]||"s-mute",w.status||"Draft")}${d.linkedBy?` <span class="small muted">· linked ${fmtD(String(d.linkedAt||"").slice(0,10))} by ${esc(nameOf(d.linkedBy))}</span>`:""}</div>`:""}
   <div>Uploaded</div><div>${fmtT(d.uploadedAt)} by ${esc(nameOf(d.uploadedBy))}</div>${d.updatedAt?`<div>Last edited</div><div>${fmtT(d.updatedAt)} by ${esc(nameOf(d.updatedBy))}</div>`:""}</div>
@@ -3690,8 +3693,9 @@ function mxConvert(id){
   const d=MX(id); if(!d) return; if(!mxCanAdd()){ toast("You don't have permission to draft work instructions"); return; }
   const gaps=mxGaps(d).filter(g=>g!=="category"); if(gaps.length){ toast("Add the "+gaps.join(" and ")+" first"); mxEdit(id); return; }
   const m0=d.machineId&&M(d.machineId), type=(m0&&m0.type)||d.machineType;
-  const rep=m0||D.machines.filter(m=>isLive(m)&&m.type===type&&(m.country||countryOfSite(m.site))===d.country).sort((a,b)=>String(a.id).localeCompare(String(b.id)))[0];
-  if(!rep){ toast(`No live ${type} machine in ${countryName(d.country)} to attach the work instruction to`); return; }
+  const anyC=d.country===MX_ALL, myC=COUNTRY&&COUNTRY!=="All countries"?COUNTRY:null, regional=!m0&&anyC&&canRegionalWI();
+  const rep=m0||D.machines.filter(m=>isLive(m)&&normType(m.type)===normType(type)&&(anyC?(!myC||(m.country||countryOfSite(m.site))===myC)&&can("wiDraft",m.country||countryOfSite(m.site)):(m.country||countryOfSite(m.site))===d.country)).sort((a,b)=>String(a.id).localeCompare(String(b.id)))[0];
+  if(!rep){ toast(`No live ${type} machine${anyC?" you can draft for":" in "+countryName(d.country)} to attach the work instruction to`); return; }
   const cands=D.wis.filter(wi=>wi.status!=="Archived"&&wiVisible(wi)&&(wiAppliesTo(wi,rep)||(!m0&&normType(wi.machineType)===normType(type))))
     .sort((a,b)=>(a.status==="Published"?0:1)-(b.status==="Published"?0:1)||String(a.title).localeCompare(String(b.title)));
   const kind=/checklist|maintenance|service/i.test(d.category||"")?"PM":"Both";
@@ -3700,7 +3704,7 @@ function mxConvert(id){
   ${cands.length?`<label class="full" style="flex-direction:row;align-items:center;gap:8px;display:flex"><input type="radio" name="how" value="link" style="width:auto"> This job already has a work instruction: link to it</label>`:""}
   <label class="full" data-cv="new">Title<input name="title" value="${esc(d.title||"")}"></label>
   <label data-cv="new">Type<select name="kind">${WI_KINDS.map(([v,l])=>`<option value="${v}" ${v===kind?"selected":""}>${l}</option>`).join("")}</select></label>
-  <label data-cv="new">Asset<input value="${esc(m0?rep.id+" · "+(rep.name||""):"All "+type+" machines")}" disabled></label>
+  <label data-cv="new">Asset<input value="${esc(m0?rep.id+" · "+(rep.name||""):"All "+type+" machines"+(regional?" · All Region":" in "+countryName(rep.country||countryOfSite(rep.site))))}" disabled></label>
   ${cands.length?`<label class="full" data-cv="link" style="display:none">Work instruction<select name="wi">${cands.map(wi=>`<option value="${esc(wi.id)}">${esc(wi.id)} · ${esc(wi.title||"")} (${esc(wi.status||"Draft")}${wi.rev?" Rev "+wi.rev:""})</option>`).join("")}</select></label>`:""}
   <p class="full small muted" style="margin:0">The PDF stays in MX Libraries as the record. Once the work instruction is published, this document is marked <b>superseded</b> so technicians follow the standard procedure instead.</p></div>
   <div class="actions"><button class="btn" id="bk">Back</button><button class="btn primary" id="ok">Create draft</button></div>`,md=>{
@@ -3713,7 +3717,7 @@ function mxConvert(id){
       const title=val(md,"title"); if(!title){ toast("Give the work instruction a title"); return; }
       const nid=genId("WI"); link.wiId=nid;
       const desc=[d.notes||"",`Drafted from the MX Libraries document "${d.title}"${d.docDate?" dated "+fmtD(d.docDate)+" "+String(d.docDate).slice(0,4):""}. Open the source document from this work instruction, write the procedure out as numbered steps, add safety notes, then publish. Publishing marks the PDF as superseded.`].filter(Boolean).join("\n\n");
-      const data={title,kind:val(md,"kind"),machineId:rep.id,machineType:rep.type||"",machineLabel:rep.id+" · "+(rep.name||""),country:rep.country||countryOfSite(rep.site),allOfType:!m0,component:null,componentName:null,
+      const data={title,kind:val(md,"kind"),machineId:rep.id,machineType:rep.type||"",machineLabel:rep.id+" · "+(rep.name||""),country:rep.country||countryOfSite(rep.site),allOfType:!m0,regional,component:null,componentName:null,
         description:desc,safety:"",steps:[{t:`Write out the procedure from the source document "${d.title}" as numbered steps.`,photos:[]}],status:"Draft",rev:0,sourceMx:d.id,createdAt:now,createdBy:ME,updatedAt:now,updatedBy:ME};
       if(!await save([setDoc("wis/"+nid,data),updDoc("mxlib/"+id,link)],`${nid} drafted from ${d.title}`)) return;
       Object.assign(d,link); closeModal(); for(let i=0;i<30&&!WI(nid);i++) await new Promise(r=>setTimeout(r,100)); wiForm(nid); });
