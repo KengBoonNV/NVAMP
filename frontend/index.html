@@ -3440,21 +3440,30 @@ const WI_KINDS=[["PM","Preventive"],["CM","Corrective"],["Both","Preventive & co
 const wiKindLabel = k => (WI_KINDS.find(x=>x[0]===k)||[k,k||"—"])[1];
 const WI_ST_CLS = {Published:"s-good",Draft:"s-warn",Archived:"s-mute"};
 const WI = id => D.wis.find(x=>x.id===id);
-const wiAsset = wi => wi.allOfType ? `All ${wi.machineType||"?"} machines` : (M(wi.machineId) ? wi.machineId+" · "+M(wi.machineId).name : (wi.machineLabel||wi.machineId||"—"));
+/* scope of a WI: one machine; every machine of its type in its country; or "All Region" (regional:
+   every machine of that type in every country). Type names are compared ignoring case, as countries
+   spell them differently. */
+const normType = t => String(t||"").trim().toLowerCase();
+const wiCountry = wi => wi.country || countryOfMachine(wi.machineId);
+const wiScope = wi => !wi.allOfType ? "machine" : wi.regional ? "region" : "country";
+const wiAppliesTo = (wi,m) => { if(!m) return false; if(!wi.allOfType) return wi.machineId===m.id; if(!wi.machineType||normType(wi.machineType)!==normType(m.type)) return false; return !!wi.regional || wiCountry(wi)===(m.country||countryOfSite(m.site)); };
+const canRegionalWI = () => can("wiEdit") && countryList().every(c=>can("wiEdit",c));
+const WI_SCOPE_F=[["All scopes",()=>true],["All Region",wi=>wiScope(wi)==="region"],["Country-wide",wi=>wiScope(wi)==="country"],["Single machine",wi=>wiScope(wi)==="machine"]];
+const wiAsset = wi => wi.allOfType ? (wi.regional?`All ${wi.machineType||"?"} machines · All Region`:`All ${wi.machineType||"?"} machines in ${countryName(wiCountry(wi))}`) : (M(wi.machineId) ? wi.machineId+" · "+M(wi.machineId).name : (wi.machineLabel||wi.machineId||"—"));
 const wiComp = wi => { if(!wi.component) return "Whole system"; const m=M(wi.machineId); return m?compLabel(m,wi.component):(wi.componentName||wi.component); };
 /* planners/admins edit any WI; whoever saved a draft from a completed work order (engineer or
    technician) may keep editing it until a planner publishes it */
 const wiOwnDraft = wi => !!wi && wi.status==="Draft" && wi.createdBy===ME && can("wiDraft");
 const wiCanEdit = wi => can("wiEdit") || wiOwnDraft(wi);
 const wiVisible = wi => wi.status==="Published" || can("wiEdit") || wiOwnDraft(wi);
-const wiInScope = wi => { if(wi.allOfType) return !D.machines.length || siteMachines().some(m=>m.type===wi.machineType); const m=M(wi.machineId); return !m || inSite(m); };
+const wiInScope = wi => { if(wi.allOfType) return !D.machines.length || siteMachines().some(m=>wiAppliesTo(wi,m)); const m=M(wi.machineId); return !m || inSite(m); };
 const wiPhotoCount = wi => (wi.steps||[]).reduce((a,s)=>a+(s.photos||[]).length,0);
 const wiStepsHtml = wi => `<ol class="wisteps">${(wi.steps||[]).map((s,i)=>`<li class="wistep"><span class="n">${i+1}</span><div class="b"><div class="tx">${esc(s.t)}</div>${(s.photos||[]).length?`<div class="photos">${s.photos.map((p,j)=>`<div class="ph"><a href="${esc(blobUrl(p))}" target="_blank" rel="noopener"><img src="${esc(blobUrl(p))}" alt="Step ${i+1} photo ${j+1}" loading="lazy"></a></div>`).join("")}</div>`:""}</div></li>`).join("")}</ol>`;
 /* published WIs for a work order: same machine, or written for every machine of its type; the
    matching sub-module first, then whole-system ones, then the rest of the machine's WIs */
 function wisForWO(w,m){ if(!m||!m.id) return [];
   const sub=w.component?compSubtree(m,w.component):null; const mods=new Set([...(w.modules||[]),...(w.component?[w.component]:[])]);
-  return D.wis.filter(wi=>wi.status==="Published"&&(wi.machineId===m.id||(wi.allOfType&&wi.machineType&&wi.machineType===m.type))&&(wi.kind==="Both"||!w.type||wi.kind===w.type))
+  return D.wis.filter(wi=>wi.status==="Published"&&wiAppliesTo(wi,m)&&(wi.kind==="Both"||!w.type||wi.kind===w.type))
     .map(wi=>({wi,rel:!wi.component?1:(mods.has(wi.component)||(sub&&sub.has(wi.component)))?2:0}))
     .sort((a,b)=>b.rel-a.rel||String(a.wi.title).localeCompare(String(b.wi.title))); }
 function wiWoBlock(w,m){ const l=wisForWO(w,m); if(!l.length) return "";
@@ -3505,17 +3514,17 @@ function vWI(el){
   const scoped=D.wis.filter(wi=>wiVisible(wi)&&wiInScope(wi));
   const types=[...new Set(D.machines.filter(isLive).map(m=>m.type).filter(Boolean))].sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b));
   const typeOf=wi=>wi.allOfType?wi.machineType:((M(wi.machineId)||{}).type||wi.machineType);
-  const list=scoped.filter(wi=>(st==="All"||(st==="Active"?wi.status!=="Archived":wi.status===st))&&(f.kind==="All types"||wi.kind===f.kind||wi.kind==="Both")&&(f.atype==="All asset types"||typeOf(wi)===f.atype)
+  const list=scoped.filter(wi=>(st==="All"||(st==="Active"?wi.status!=="Archived":wi.status===st))&&(f.kind==="All types"||wi.kind===f.kind||wi.kind==="Both")&&(f.atype==="All asset types"||typeOf(wi)===f.atype)&&(WI_SCOPE_F.find(x=>x[0]===(f.scope||"All scopes"))||WI_SCOPE_F[0])[1](wi)
     &&[wi.id,wi.title,wi.description,wiAsset(wi),wiComp(wi),...(wi.steps||[]).map(s=>s.t)].join(" ").toLowerCase().includes(f.q.toLowerCase()))
     .sort((a,b)=>typeRank(typeOf(a))-typeRank(typeOf(b))||wiAsset(a).localeCompare(wiAsset(b))||String(a.title).localeCompare(String(b.title)));
   const pub=scoped.filter(wi=>wi.status==="Published"); const live=liveMachines();
-  const covered=live.filter(m=>pub.some(wi=>wi.machineId===m.id||(wi.allOfType&&wi.machineType===m.type)));
+  const covered=live.filter(m=>pub.some(wi=>wiAppliesTo(wi,m)));
   el.innerHTML=`<div class="head"><div><h2>Documentations</h2><p>Work instructions are the one source of truth for how each preventive and corrective job is done. Published instructions show on matching work orders, so technicians always follow the latest revision.</p></div>
   <div class="row"><button class="btn primary w" id="nwi" data-perm="wiEdit">+ New work instruction</button></div></div>${docsTabs("wi")}
-  <div class="grid tiles"><div class="card tile"><div class="lbl">Published</div><div class="val">${pub.length}</div><div class="note">${pub.filter(wi=>wi.kind!=="CM").length} preventive · ${pub.filter(wi=>wi.kind!=="PM").length} corrective</div></div>
+  <div class="grid tiles"><div class="card tile"><div class="lbl">Published</div><div class="val">${pub.length}</div><div class="note">${pub.filter(wi=>wi.kind!=="CM").length} preventive · ${pub.filter(wi=>wi.kind!=="PM").length} corrective${pub.some(wi=>wi.regional&&wi.allOfType)?` · ${pub.filter(wi=>wi.regional&&wi.allOfType).length} All Region`:""}</div></div>
   ${dr?`<div class="card tile click" id="tdr"><div class="lbl">${ed?"Drafts":"My drafts"}</div><div class="val">${scoped.filter(wi=>wi.status==="Draft").length}</div><div class="note">${ed?`${scoped.filter(wi=>wi.status==="Draft"&&wi.sourceWo).length} from completed work orders · not yet visible to technicians`:"waiting for a planner to publish"}</div></div>`:""}
   <div class="card tile"><div class="lbl">Machines covered</div><div class="val">${covered.length}<span class="small muted"> / ${live.length}</span></div><div class="note">with at least one published WI</div></div></div>
-  <div class="filters"><input data-f="q" placeholder="Search title, asset, step…" value="${esc(f.q)}" style="min-width:240px"><select data-f="kind">${opts(["All types","PM","CM"],f.kind)}</select><select data-f="atype">${opts(["All asset types",...types],f.atype)}</select>${dr?`<select data-f="status">${opts(ed?["Active","Published","Draft","Archived","All"]:["Active","Published","Draft"],st)}</select>`:""}<span class="small muted">${list.length} shown</span></div>
+  <div class="filters"><input data-f="q" placeholder="Search title, asset, step…" value="${esc(f.q)}" style="min-width:240px"><select data-f="kind">${opts(["All types","PM","CM"],f.kind)}</select><select data-f="atype">${opts(["All asset types",...types],f.atype)}</select><select data-f="scope">${opts(WI_SCOPE_F.map(x=>x[0]),f.scope||"All scopes")}</select>${dr?`<select data-f="status">${opts(ed?["Active","Published","Draft","Archived","All"]:["Active","Published","Draft"],st)}</select>`:""}<span class="small muted">${list.length} shown</span></div>
   <div class="card"><div class="tablewrap"><table><tr><th>Work instruction</th><th>Asset</th><th>Sub-module / component</th><th>Type</th><th class="num">Steps</th><th>Rev</th><th>Status</th><th>Updated</th></tr>
   ${list.map(wi=>`<tr class="click" data-wi="${esc(wi.id)}"><td><b>${esc(wi.title)}</b><br><span class="small muted">${esc(wi.id)}${wi.sourceWo?" · from "+esc(wi.sourceWo):""}</span></td><td>${esc(wiAsset(wi))}</td><td>${esc(wiComp(wi))}</td><td>${esc(wiKindLabel(wi.kind))}</td>
     <td class="num">${(wi.steps||[]).length}${wiPhotoCount(wi)?` <span class="small muted" title="Photos">📷${wiPhotoCount(wi)}</span>`:""}</td><td>${wi.rev?wi.rev:'<span class="muted">—</span>'}</td><td>${pill(WI_ST_CLS[wi.status]||"s-mute",wi.status||"Draft")}</td><td class="small">${fmtD(String(wi.updatedAt||wi.createdAt||"").slice(0,10))}<br><span class="muted">${esc(nameOf(wi.updatedBy||wi.createdBy,""))}</span></td></tr>`).join("")}</table>
@@ -3552,7 +3561,7 @@ const mxWi = d => { const w=d.wiId&&WI(d.wiId); return w&&w.status!=="Archived"?
 const mxState = d => { const w=mxWi(d); if(w&&w.status==="Published") return {k:"sup",cls:"s-mute",label:"Superseded by "+w.id};
   if(w) return {k:"conv",cls:"s-warn",label:"Being converted · "+w.id}; if(mxGaps(d).length) return {k:"tags",cls:"s-crit",label:"Needs tags"}; return {k:"ref",cls:"",label:""}; };
 const MX_ST_F=[["All statuses",()=>true],["Needs tags",d=>mxState(d).k==="tags"],["Not converted",d=>!mxWi(d)],["Being converted",d=>mxState(d).k==="conv"],["Superseded",d=>mxState(d).k==="sup"]];
-const wiCovers = m => D.wis.some(wi=>wi.status==="Published"&&(wi.machineId===m.id||(wi.allOfType&&wi.machineType===m.type)));
+const wiCovers = m => D.wis.some(wi=>wi.status==="Published"&&wiAppliesTo(wi,m));
 /* machines that have MX documents (their own, or for their whole asset type) but no published work instruction */
 function mxCoverage(scoped){ const since=iso(addDays(new Date(),-365));
   return D.machines.filter(m=>isLive(m)&&inSite(m)).map(m=>{ const c=m.country||countryOfSite(m.site);
@@ -3683,7 +3692,7 @@ function mxConvert(id){
   const m0=d.machineId&&M(d.machineId), type=(m0&&m0.type)||d.machineType;
   const rep=m0||D.machines.filter(m=>isLive(m)&&m.type===type&&(m.country||countryOfSite(m.site))===d.country).sort((a,b)=>String(a.id).localeCompare(String(b.id)))[0];
   if(!rep){ toast(`No live ${type} machine in ${countryName(d.country)} to attach the work instruction to`); return; }
-  const cands=D.wis.filter(wi=>wi.status!=="Archived"&&wiVisible(wi)&&(wi.machineId===rep.id||(wi.allOfType&&wi.machineType===type)||(!m0&&wi.machineType===type)))
+  const cands=D.wis.filter(wi=>wi.status!=="Archived"&&wiVisible(wi)&&(wiAppliesTo(wi,rep)||(!m0&&normType(wi.machineType)===normType(type))))
     .sort((a,b)=>(a.status==="Published"?0:1)-(b.status==="Published"?0:1)||String(a.title).localeCompare(String(b.title)));
   const kind=/checklist|maintenance|service/i.test(d.category||"")?"PM":"Both";
   modal(`<h3>Convert to work instruction</h3><p class="small muted" style="margin-top:-6px">${esc(d.title)} · ${esc(mxAsset(d))}</p>
@@ -3744,7 +3753,7 @@ function wiForm(id,pre){
   <label class="full">Title<input name="title" maxlength="140" placeholder="e.g. Replace induction belt" value="${esc(o.title||"")}"></label>
   <label>1. Asset<select name="machineId">${assetOpts}</select></label>
   <label>Type of maintenance<select name="kind">${WI_KINDS.map(([k,l])=>`<option value="${k}" ${k===o.kind?"selected":""}>${esc(l)}</option>`).join("")}</select></label>
-  <label class="full" style="flex-direction:row;align-items:center;gap:8px;display:flex"><input type="checkbox" name="allOfType" ${o.allOfType?"checked":""} style="width:auto"><span id="aotL">Use this instruction for every machine of the same type</span></label>
+  <label class="full">Applies to<select name="wiScope"><option value="machine" ${!o.allOfType?"selected":""}>This machine only</option><option value="country" ${o.allOfType&&!o.regional?"selected":""}>All machines of this type in this country</option><option value="region" ${o.allOfType&&o.regional?"selected":""} ${canRegionalWI()||(o.allOfType&&o.regional)?"":"disabled"}>All Region: every machine of this type in all countries</option></select><span class="small muted" id="aotL"></span></label>
   <label class="full">2. Sub-module / component<select name="component">${compOpts(M(o.machineId),o.component||"")}</select><span class="small muted">Leave as Whole system if the job covers the entire machine.</span></label>
   <label class="full">3. Description of job<textarea name="description" rows="3" placeholder="What the job is, when it's needed, and what it achieves">${esc(o.description||"")}</textarea></label>
   <label class="full">Safety &amp; precautions <span class="small muted">(optional)</span><textarea name="safety" rows="2" placeholder="e.g. Lock out / tag out the main isolator. Gloves and safety glasses.">${esc(o.safety||"")}</textarea></label></div>
@@ -3756,9 +3765,14 @@ function wiForm(id,pre){
   <label id="noteL">What changed <span class="small muted">(revision note)</span><input name="note" maxlength="200" placeholder="e.g. Added torque values to step 4"></label></div>
   <div class="row" style="justify-content:space-between;gap:8px;margin-top:14px;flex-wrap:wrap"><div>${e&&e.status!=="Published"?`<button class="btn danger" id="del">Delete</button>`:""}</div>
   <div class="row" style="gap:8px"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="sv">Save</button></div></div>`, md=>{
-    const host=md.querySelector("#wiSteps"), msel=md.querySelector('[name="machineId"]'), aot=md.querySelector('[name="allOfType"]');
+    const host=md.querySelector("#wiSteps"), msel=md.querySelector('[name="machineId"]'), aot=md.querySelector('[name="wiScope"]');
     const sync=()=>host.querySelectorAll("[data-st]").forEach(t=>{ o.steps[+t.dataset.st].t=t.value; });
-    const aotLabel=()=>{ const m=M(msel.value); md.querySelector("#aotL").textContent=m&&m.type?(n=>`Use this instruction for every ${m.type} (${n} machine${n===1?"":"s"})`)(D.machines.filter(x=>isLive(x)&&x.type===m.type).length):"Use this instruction for every machine of the same type"; };
+    const aotLabel=()=>{ const m=M(msel.value), opt=v=>aot.querySelector('option[value="'+v+'"]'), note=md.querySelector("#aotL");
+      if(!m||!m.type){ opt("machine").textContent="This machine only"; opt("country").textContent="All machines of this type in this country"; opt("region").textContent="All Region: every machine of this type in all countries"+(canRegionalWI()?"":" (regional editors only)"); note.textContent=""; return; }
+      const c=m.country||countryOfSite(m.site), same=D.machines.filter(x=>isLive(x)&&normType(x.type)===normType(m.type)), nC=same.filter(x=>(x.country||countryOfSite(x.site))===c).length, nCt=new Set(same.map(x=>x.country||countryOfSite(x.site))).size;
+      opt("machine").textContent="This machine only ("+m.id+")"; opt("country").textContent="All "+m.type+" machines in "+countryName(c)+" ("+nC+")";
+      opt("region").textContent="All Region: every "+m.type+" in all countries ("+same.length+" in "+nCt+" countr"+(nCt===1?"y":"ies")+")"+(canRegionalWI()?"":" (regional editors only)");
+      note.textContent=aot.value==="region"?"Shows on matching work orders in every country. Only regional editors (work instruction editors for every country) can change it.":aot.value==="country"?"Shows on matching work orders for this type in "+countryName(c)+" only.":""; };
     const noteVis=()=>{ md.querySelector("#noteL").style.visibility=e&&(e.status==="Published"||val(md,"status")==="Published")?"visible":"hidden"; };
     const draw=()=>{ host.innerHTML=o.steps.map((s,i)=>`<li class="wistep"><span class="n">${i+1}</span><div class="b">
       <textarea data-st="${i}" rows="2" placeholder="Step ${i+1}: what to do">${esc(s.t)}</textarea>
@@ -3775,7 +3789,7 @@ function wiForm(id,pre){
         for(const fl of files){ lab.textContent=`Uploading ${++k} of ${files.length}…`; const r=await uploadFile(await shrinkPhoto(fl)); if(!r) continue; fresh.add(r.id); o.steps[i].photos.push({file:r.id,caption:(fl.name||"Photo").replace(/\.[^.]+$/,"")}); }
         draw(); }); };
     draw(); aotLabel(); noteVis();
-    msel.onchange=()=>{ md.querySelector('[name="component"]').innerHTML=compOpts(M(msel.value),""); aotLabel(); };
+    msel.onchange=()=>{ md.querySelector('[name="component"]').innerHTML=compOpts(M(msel.value),""); aotLabel(); }; aot.onchange=aotLabel;
     md.querySelector('[name="status"]').onchange=noteVis;
     md.querySelector("#addSt").onclick=()=>{ sync(); o.steps.push({t:"",photos:[]}); draw(); const ts=host.querySelectorAll("[data-st]"); ts[ts.length-1].focus(); };
     const dropFresh=async keep=>{ const a=await getAssets(); if(!a) return; for(const f of fresh) if(!keep.has(f)) try{ await a.delete(f); }catch(_){} };
@@ -3788,9 +3802,10 @@ function wiForm(id,pre){
       if(!title){ toast("Give the work instruction a title"); return; } if(!m){ toast("Choose the asset"); return; } if(!description){ toast("Describe the job"); return; }
       if(!steps.length){ toast("Add at least one step"); return; } const bad=steps.findIndex(s=>!s.t); if(bad>=0){ toast("Step "+(bad+1)+" has a photo but no instruction"); return; }
       const status=val(md,"status"), now=new Date().toISOString(), comp=val(md,"component");
-      const data={title,kind:val(md,"kind"),machineId:m.id,machineType:m.type||"",machineLabel:m.id+" · "+m.name,country:m.country||countryOfSite(m.site),allOfType:!!aot.checked,
+      if((aot.value==="region"||(e&&e.allOfType&&e.regional))&&!canRegionalWI()){ toast("Only regional editors (work instruction editors for every country) can create or change an All Region work instruction"); return; }
+      const data={title,kind:val(md,"kind"),machineId:m.id,machineType:m.type||"",machineLabel:m.id+" · "+m.name,country:m.country||countryOfSite(m.site),allOfType:aot.value!=="machine",regional:aot.value==="region",
         component:comp||null,componentName:comp?compLabel(m,comp):null,description,safety:val(md,"safety"),steps,status,updatedAt:now,updatedBy:ME};
-      const content=x=>JSON.stringify([x.title,x.kind,x.machineId,!!x.allOfType,x.component||null,x.description,x.safety||"",(x.steps||[]).map(s=>[s.t,(s.photos||[]).map(p=>p.file)])]);
+      const content=x=>JSON.stringify([x.title,x.kind,x.machineId,!!x.allOfType,!!(x.allOfType&&x.regional),x.component||null,x.description,x.safety||"",(x.steps||[]).map(s=>[s.t,(s.photos||[]).map(p=>p.file)])]);
       let rev=e?(e.rev||0):0; const hist=(e&&e.history)||[];
       if(status==="Published"&&(!e||e.status!=="Published"||content(e)!==content(data))){ rev+=1; data.history=hist.concat([{rev,at:now,by:ME,note:val(md,"note")||(rev===1?"First issue":"Revised")}]); }
       data.rev=rev;
