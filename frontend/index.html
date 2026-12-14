@@ -1762,45 +1762,74 @@ function vPM(el){
 const setSettings=data=>withMeta(()=>{ const r=db.doc("settings/app"); return r.get().then(sn=>sn.exists?r.update(clean(data)):r.set(clean(data))); },{op:"update",path:"settings/app",fields:diffFor("settings/app",data)});
 const holArr = c => JSON.parse(JSON.stringify(((D.settings.holidays||{})[c])||[])).filter(x=>x&&x.d);
 const HOL_NOTE=`PM plans treat a public holiday like a weekend: a plan whose date lands on it moves to the next working day, or the working day before if the plan is set that way. Only plans for machines in that country move. Plans that repeat every N days after the last service aren't moved.`;
+const holSort = a => a.sort((x,y)=>x.d.localeCompare(y.d));
+const holDayLbl = d => parseD(d).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short",year:"numeric"});
 function holDayForm(d,cs){ const mine=cs.filter(c=>can("pmEdit",c)); if(!mine.length){ guard("pmEdit"); return; }
   const have=mine.filter(c=>isHol(c,d)); const nm0=have.length?holMap(have[0])[d]:"";
   const pre=have.length?have:(scopeCountry()&&mine.includes(scopeCountry())?[scopeCountry()]:mine.length===1?mine:[]);
   const others=cs.filter(c=>!mine.includes(c)&&isHol(c,d));
   modal(`<h3>Public holiday · ${esc(parseD(d).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"long",year:"numeric"}))}</h3>
     <p class="small muted">${HOL_NOTE}</p>
-    <label>Holiday name<input name="hn" value="${esc(nm0)}" placeholder="e.g. National Day" maxlength="60"></label>
+    <div class="row" style="gap:10px;align-items:end;flex-wrap:wrap"><label style="margin:0;flex:1;min-width:180px">Holiday name<input name="hn" value="${esc(nm0)}" placeholder="e.g. National Day" maxlength="60"></label>${have.length?`<label style="margin:0">Date<input type="date" name="hd" value="${esc(d)}" title="Change the date to move this holiday"></label>`:""}</div>
     <div class="small" style="margin:10px 0 4px"><b>Applicable country</b> <span class="muted">· tick every country where this is a public holiday</span></div>
     <div class="row" style="flex-wrap:wrap;gap:6px 14px">${mine.map(c=>`<label class="row" style="gap:5px;align-items:center;font-weight:400;margin:0"><input type="checkbox" data-hc="${esc(c)}" ${pre.includes(c)?"checked":""} style="width:auto"> ${esc(countryName(c))}${isHol(c,d)&&holMap(c)[d]!==nm0?` <span class="small muted">(${esc(holMap(c)[d])})</span>`:""}</label>`).join("")}</div>
     ${others.length?`<p class="small muted" style="margin-top:8px">Also a holiday in ${others.map(c=>esc(countryName(c))).join(", ")} (your role can't change those).</p>`:""}
     <div class="actions">${have.length?`<button class="btn danger" id="hrm">Remove holiday</button>`:""}<button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Save</button></div>`,md=>{
-    const write=async(sel,nm)=>{ const upd={}, add=[], rm=[];
-      mine.forEach(c=>{ const was=isHol(c,d), now=sel.includes(c); if(!was&&!now) return; if(was&&now&&holMap(c)[d]===nm) return;
-        const arr=holArr(c).filter(x=>x.d!==d); if(now){ arr.push({d,name:nm}); add.push(countryName(c)); } else rm.push(countryName(c)); arr.sort((a,b)=>a.d.localeCompare(b.d)); upd[c]=arr; });
+    const write=async(sel,nm,nd)=>{ const upd={}, add=[], rm=[], clash=[];
+      mine.forEach(c=>{ const was=isHol(c,d), now=sel.includes(c); if(!was&&!now) return; if(was&&now&&nd===d&&holMap(c)[d]===nm) return;
+        if(now&&nd!==d&&isHol(c,nd)) clash.push(countryName(c)+" ("+holMap(c)[nd]+")");
+        const arr=holArr(c).filter(x=>x.d!==d&&!(now&&x.d===nd)); if(now){ arr.push({d:nd,name:nm}); add.push(countryName(c)); } else rm.push(countryName(c)); upd[c]=holSort(arr); });
+      if(clash.length){ toast(`${fmtD(nd)} is already a public holiday in ${clash.join(", ")}. Change or remove that one first.`); return; }
       if(!Object.keys(upd).length){ closeModal(); return; }
-      const msg=[add.length?`${fmtD(d)} ${parseD(d).getFullYear()} ${nm} set as a public holiday in ${add.join(", ")}`:"",rm.length?`${fmtD(d)} ${parseD(d).getFullYear()} no longer a public holiday in ${rm.join(", ")}`:""].filter(Boolean).join(" · ");
+      const when=x=>fmtD(x)+" "+parseD(x).getFullYear();
+      const msg=[add.length?(nd!==d&&have.length?`${nm} moved from ${when(d)} to ${when(nd)} in ${add.join(", ")}`:`${when(nd)} ${nm} set as a public holiday in ${add.join(", ")}`):"",rm.length?`${when(d)} no longer a public holiday in ${rm.join(", ")}`:""].filter(Boolean).join(" · ");
       if(await save([setSettings({holidays:upd})],msg)) closeModal(); };
-    md.querySelector("#ok").onclick=busy(md.querySelector("#ok"),async()=>{ const nm=val(md,"hn"); const sel=[...md.querySelectorAll("[data-hc]")].filter(x=>x.checked).map(x=>x.dataset.hc);
-      if(!sel.length&&!have.length){ toast("Tick at least one country"); return; } if(sel.length&&!nm){ toast("Enter the holiday name"); return; } await write(sel,nm); });
-    const rmb=md.querySelector("#hrm"); if(rmb) rmb.onclick=busy(rmb,()=>write([],""));
+    md.querySelector("#ok").onclick=busy(md.querySelector("#ok"),async()=>{ const nm=val(md,"hn"); const nd=md.querySelector('[name="hd"]')?val(md,"hd"):d; const sel=[...md.querySelectorAll("[data-hc]")].filter(x=>x.checked).map(x=>x.dataset.hc);
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(nd)){ toast("Pick the date"); return; }
+      if(!sel.length&&!have.length){ toast("Tick at least one country"); return; } if(sel.length&&!nm){ toast("Enter the holiday name"); return; } await write(sel,nm,nd); });
+    const rmb=md.querySelector("#hrm"); if(rmb) rmb.onclick=busy(rmb,()=>write([],"",d));
     setTimeout(()=>{ const i=md.querySelector('[name="hn"]'); if(i) i.focus(); },30); });
 }
-function holList(cs,year){ const mineC=countriesOf(ME); let c=scopeCountry()&&cs.includes(scopeCountry())?scopeCountry():(cs.find(x=>mineC.includes(x))||cs[0]); let y=+year||today.getFullYear(); const work={};
-  const arrOf=k=>work[k]||(work[k]=holArr(k)); const ys=[...new Set([y-1,y,y+1,y+2,today.getFullYear()])].sort();
+/* same month and day next year; 29 Feb becomes 28 Feb */
+const holNextYear = d => { const [Y,M,D2]=d.split("-").map(Number); const last=new Date(Y+1,M,0).getDate(); return `${Y+1}-${String(M).padStart(2,"0")}-${String(Math.min(D2,last)).padStart(2,"0")}`; };
+function holList(cs,year){ const mineC=countriesOf(ME); let c=scopeCountry()&&cs.includes(scopeCountry())?scopeCountry():(cs.find(x=>mineC.includes(x))||cs[0]); let y=+year||today.getFullYear(); const work={}; let editing=null;
+  const arrOf=k=>work[k]||(work[k]=holArr(k)); const years=()=>{ const s=new Set([y-1,y,y+1,today.getFullYear()]); Object.values(work).concat(cs.map(holArr)).forEach(a=>a.forEach(x=>s.add(+x.d.slice(0,4)))); return [...s].sort(); };
+  const changed=k=>JSON.stringify(holSort(arrOf(k).slice()))!==JSON.stringify(holSort(holArr(k)));
   modal(`<h3>Public holidays</h3><p class="small muted">${HOL_NOTE}</p>
-    <div class="row" style="gap:10px;align-items:end;flex-wrap:wrap"><label style="margin:0">Country<select name="hc">${cs.map(k=>`<option value="${esc(k)}" ${k===c?"selected":""}>${esc(countryName(k))}</option>`).join("")}</select></label><label style="margin:0">Year<select name="hy">${ys.map(k=>`<option ${k===y?"selected":""}>${k}</option>`).join("")}</select></label></div>
+    <div class="row" style="gap:10px;align-items:end;flex-wrap:wrap"><label style="margin:0">Country<select name="hc">${cs.map(k=>`<option value="${esc(k)}" ${k===c?"selected":""}>${esc(countryName(k))}</option>`).join("")}</select></label><label style="margin:0">Year<select name="hy"></select></label><span style="flex:1"></span><button class="btn sm" id="hcopy" type="button"></button></div>
     <div id="hl" style="margin-top:10px"></div>
+    <p class="small muted" id="hdirty" style="display:none;margin:8px 0 0">Unsaved changes. Press Save to keep them.</p>
     <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Save</button></div>`,md=>{
-    const hl=md.querySelector("#hl");
-    const draw=()=>{ const ed=can("pmEdit",c); const list=arrOf(c).filter(x=>x.d.slice(0,4)===String(y)).sort((a,b)=>a.d.localeCompare(b.d));
-      hl.innerHTML=(list.length?`<div class="tablewrap"><table><tr><th>Date</th><th>Holiday</th><th></th></tr>${list.map(x=>`<tr><td style="white-space:nowrap">${esc(parseD(x.d).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"}))}</td><td>${esc(x.name)}</td><td class="num">${ed?`<button class="btn sm" data-hx="${esc(x.d)}" title="Remove this holiday">✕</button>`:""}</td></tr>`).join("")}</table></div>`
+    const hl=md.querySelector("#hl"), ysel=md.querySelector('[name="hy"]'), cpb=md.querySelector("#hcopy");
+    const draw=()=>{ const ed=can("pmEdit",c); const list=holSort(arrOf(c).filter(x=>x.d.slice(0,4)===String(y)));
+      ysel.innerHTML=years().map(k=>`<option ${k===y?"selected":""}>${k}</option>`).join("");
+      const nxt=arrOf(c).filter(x=>x.d.slice(0,4)===String(y+1)).length;
+      cpb.textContent=`Copy ${y} to ${y+1}`; cpb.style.display=ed&&list.length?"":"none";
+      cpb.title=`Copy ${countryName(c)}'s ${y} holidays to the same dates in ${y+1}${nxt?` (dates ${y+1} already has are kept)`:""}. Many holidays move each year, so check the dates after copying.`;
+      md.querySelector("#hdirty").style.display=Object.keys(work).some(k=>can("pmEdit",k)&&changed(k))?"":"none";
+      hl.innerHTML=(list.length?`<div class="tablewrap"><table><tr><th>Date</th><th>Holiday</th><th></th></tr>${list.map(x=>editing===x.d?`<tr><td><input type="date" data-edd value="${esc(x.d)}"></td><td><input data-edn maxlength="60" value="${esc(x.name)}"></td><td class="num" style="white-space:nowrap"><button class="btn sm primary" data-esv title="Keep this change">Done</button> <button class="btn sm" data-ecx title="Cancel this change">Cancel</button></td></tr>`
+          :`<tr><td style="white-space:nowrap">${esc(parseD(x.d).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"}))}</td><td>${esc(x.name)}</td><td class="num" style="white-space:nowrap">${ed?`<button class="btn sm" data-he="${esc(x.d)}" title="Change the date or name">Edit</button> <button class="btn sm" data-hx="${esc(x.d)}" title="Remove this holiday">✕</button>`:""}</td></tr>`).join("")}</table></div>`
         :`<div class="empty">No public holidays set for ${esc(countryName(c))} in ${y}</div>`)
-        +(ed?`<div class="row" style="gap:8px;align-items:end;margin-top:10px;flex-wrap:wrap"><label style="margin:0">Date<input type="date" name="nd" min="${ys[0]}-01-01" max="${ys[ys.length-1]}-12-31" value=""></label><label style="margin:0;flex:1;min-width:160px">Holiday name<input name="nn" maxlength="60" placeholder="e.g. National Day"></label><button class="btn" id="hadd" type="button">Add</button></div>`
+        +(ed?`<div class="row" style="gap:8px;align-items:end;margin-top:10px;flex-wrap:wrap"><label style="margin:0">Date<input type="date" name="nd" value=""></label><label style="margin:0;flex:1;min-width:160px">Holiday name<input name="nn" maxlength="60" placeholder="e.g. National Day"></label><button class="btn" id="hadd" type="button">Add</button></div>`
           :`<p class="small muted" style="margin-top:8px">Your role can't change the public holidays for ${esc(countryName(c))}.</p>`);
       hl.querySelectorAll("[data-hx]").forEach(b=>b.onclick=()=>{ work[c]=arrOf(c).filter(x=>x.d!==b.dataset.hx); draw(); });
+      hl.querySelectorAll("[data-he]").forEach(b=>b.onclick=()=>{ editing=b.dataset.he; draw(); const i=hl.querySelector("[data-edd]"); if(i) i.focus(); });
+      const cx=hl.querySelector("[data-ecx]"); if(cx) cx.onclick=()=>{ editing=null; draw(); };
+      const sv=hl.querySelector("[data-esv]"); if(sv) sv.onclick=()=>{ const nd=hl.querySelector("[data-edd]").value, nm=hl.querySelector("[data-edn]").value.trim();
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(nd)){ toast("Pick the date"); return; } if(!nm){ toast("Enter the holiday name"); return; }
+        const other=arrOf(c).find(x=>x.d===nd&&x.d!==editing); if(other){ toast(`${fmtD(nd)} already has ${other.name}`); return; }
+        work[c]=holSort(arrOf(c).filter(x=>x.d!==editing).concat([{d:nd,name:nm}])); editing=null; if(+nd.slice(0,4)!==y) y=+nd.slice(0,4); draw(); };
       const ab=hl.querySelector("#hadd"); if(ab) ab.onclick=()=>{ const d=val(hl,"nd"), nm=val(hl,"nn"); if(!/^\d{4}-\d{2}-\d{2}$/.test(d)){ toast("Pick the date"); return; } if(!nm){ toast("Enter the holiday name"); return; }
-        work[c]=arrOf(c).filter(x=>x.d!==d).concat([{d,name:nm}]).sort((a,b)=>a.d.localeCompare(b.d)); if(+d.slice(0,4)!==y){ y=+d.slice(0,4); md.querySelector('[name="hy"]').value=String(y); } draw(); }; };
-    md.querySelector('[name="hc"]').onchange=e=>{ c=e.target.value; draw(); }; md.querySelector('[name="hy"]').onchange=e=>{ y=+e.target.value; draw(); };
-    md.querySelector("#ok").onclick=busy(md.querySelector("#ok"),async()=>{ const upd={}; Object.keys(work).forEach(k=>{ if(!can("pmEdit",k)) return; if(JSON.stringify(work[k])!==JSON.stringify(holArr(k).sort((a,b)=>a.d.localeCompare(b.d)))) upd[k]=work[k]; });
+        const other=arrOf(c).find(x=>x.d===d); if(other){ toast(`${fmtD(d)} already has ${other.name}. Use Edit to change it.`); return; }
+        work[c]=holSort(arrOf(c).concat([{d,name:nm}])); if(+d.slice(0,4)!==y) y=+d.slice(0,4); draw(); }; };
+    cpb.onclick=()=>{ if(editing){ toast("Finish the edit first (Done or Cancel)"); return; } const src=arrOf(c).filter(x=>x.d.slice(0,4)===String(y)); const have=new Set(arrOf(c).map(x=>x.d)); const add=[]; let skip=0;
+      src.forEach(x=>{ const nd=holNextYear(x.d); if(have.has(nd)){ skip++; return; } have.add(nd); add.push({d:nd,name:x.name}); });
+      if(!add.length){ toast(`${y+1} already has a holiday on every one of those dates`); return; }
+      work[c]=holSort(arrOf(c).concat(add)); y=y+1; draw();
+      toast(`${add.length} holiday${add.length>1?"s":""} copied to ${y}${skip?` (${skip} date${skip>1?"s":""} already set, kept)`:""}. Check and edit the dates that change each year, then Save.`); };
+    md.querySelector('[name="hc"]').onchange=e=>{ editing=null; c=e.target.value; draw(); }; ysel.onchange=e=>{ editing=null; y=+e.target.value; draw(); };
+    md.querySelector("#ok").onclick=busy(md.querySelector("#ok"),async()=>{ if(editing){ toast("Finish the edit first (Done or Cancel)"); return; }
+      const upd={}; Object.keys(work).forEach(k=>{ if(can("pmEdit",k)&&changed(k)) upd[k]=holSort(work[k]); });
       const pend=hl.querySelector('[name="nd"]'); if(pend&&pend.value&&!Object.keys(upd).length){ toast("Press Add to put the holiday on the list first"); return; }
       if(!Object.keys(upd).length){ closeModal(); return; }
       if(await save([setSettings({holidays:upd})],"Public holidays saved for "+Object.keys(upd).map(countryName).join(", "))) closeModal(); });
