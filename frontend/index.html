@@ -176,6 +176,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .cal .ev.od{border-left-color:var(--critical)}.cal .ev.dn{border-left-color:var(--good);color:var(--text-2)}.cal .ev.wo{border-left-color:var(--warning)}
 .cal .day.out{opacity:.45}.cal .day.past{background:transparent;border:1px dashed var(--border)}.cal .day.past .n{opacity:.6}
 .calhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}.calhead h3{margin:0 auto 0 0}.calhead input[type=month]{width:auto}
+.cal .day .n.off{color:var(--critical)}.cal .day .n[data-hd]{cursor:pointer}.cal .day .n[data-hd]:hover{text-decoration:underline}
+.cal .day.isHol{background:color-mix(in srgb,var(--critical) 8%,var(--surface-2))}.cal .day.past.isHol{background:color-mix(in srgb,var(--critical) 5%,transparent)}
+.cal .hol{display:block;margin-top:2px;font-size:10px;color:var(--critical);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .callegend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--text-2);margin-top:8px}.callegend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 /* charts */
 .chart{position:relative}
@@ -279,23 +282,31 @@ function moneySum(pairs){ const by={}; pairs.forEach(([v,c])=>{ const cur=curren
 const DOW_N=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
 const NTH_N={1:"1st",2:"2nd",3:"3rd",4:"4th","-1":"last"};
 const jsDow = d => ((d.getDay()+6)%7)+1;
+/* public holidays: settings/app.holidays = {SG:[{d:"2026-12-25",name:"Christmas Day"}], …}, one list per country. PM rule dates treat them like a weekend. */
+const HOL_C=new WeakMap();
+const holMap = c => { const a=c&&(D.settings.holidays||{})[c]; if(!Array.isArray(a)) return {}; let m=HOL_C.get(a); if(!m){ m={}; a.forEach(x=>{ if(x&&x.d) m[x.d]=x.name||"Public holiday"; }); HOL_C.set(a,m); } return m; };
+const isHol = (c,d) => !!holMap(c)[typeof d==="string"?d:iso(d)];
+const isOffDay = (c,d) => jsDow(d)>5||isHol(c,d);
+const plCountry = pl => pl&&(pl.country||(pl.machineId?countryOfMachine(pl.machineId):null));
+/* a rule date on a public holiday: a weekday PM moves to the next working day, a weekend PM to the next day that isn't a holiday */
+function holAdj(r,c){ if(!r||!isHol(c,r)) return r; const wk=jsDow(r)<=5; let g=0; while(g++<60&&(isHol(c,r)||(wk&&jsDow(r)>5))) r=addDays(r,1); return r; }
 const isRule = pl => !!(pl&&pl.sched&&pl.sched.mode&&pl.sched.mode!=="interval");
 function nthDowDate(y,m,nth,dow){ const b=new Date(y,m,1); if(nth>0){ const off=(dow-jsDow(b)+7)%7; const r=new Date(b.getFullYear(),b.getMonth(),1+off+(nth-1)*7); return r.getMonth()===b.getMonth()?r:null; }
   const l=new Date(b.getFullYear(),b.getMonth()+1,0); return new Date(l.getFullYear(),l.getMonth(),l.getDate()-((jsDow(l)-dow+7)%7)); }
-function monthDayDate(y,m,day,shift){ const b=new Date(y,m,1); const last=new Date(b.getFullYear(),b.getMonth()+1,0).getDate(); let r=new Date(b.getFullYear(),b.getMonth(),Math.min(day,last)); const w=jsDow(r);
-  if(w>5&&shift!=="none") r=shift==="prev"?addDays(r,-(w-5)):addDays(r,8-w); return r; }
-function occAfter(sched,afterIso){ const sc=sched||{}; const st=parseD(sc.start||iso(today)); const ev=Math.max(1,parseInt(sc.every)||1); const after=parseD(afterIso);
-  if(sc.mode==="weekly"){ const anchor=addDays(st,-(jsDow(st)-1)); let d=addDays(after,1); if(d<st) d=new Date(st); for(let i=0;i<800;i++){ if(jsDow(d)===+sc.dow){ const wk=Math.round((addDays(d,-(jsDow(d)-1))-anchor)/(7*864e5)); if(wk%ev===0) return iso(d); } d=addDays(d,1); } return null; }
+function monthDayDate(y,m,day,shift,c){ const b=new Date(y,m,1); const last=new Date(b.getFullYear(),b.getMonth()+1,0).getDate(); let r=new Date(b.getFullYear(),b.getMonth(),Math.min(day,last)); const w=jsDow(r);
+  if(shift!=="none"&&isOffDay(c,r)){ const s=shift==="prev"?-1:1; let g=0; while(g++<60&&isOffDay(c,r)) r=addDays(r,s); } return r; }
+function occAfter(sched,afterIso,c){ const sc=sched||{}; const st=parseD(sc.start||iso(today)); const ev=Math.max(1,parseInt(sc.every)||1); const after=parseD(afterIso);
+  if(sc.mode==="weekly"){ const anchor=addDays(st,-(jsDow(st)-1)); let d=addDays(after,-13); if(d<st) d=new Date(st); for(let i=0;i<820;i++){ if(jsDow(d)===+sc.dow){ const wk=Math.round((addDays(d,-(jsDow(d)-1))-anchor)/(7*864e5)); if(wk%ev===0){ const ri=iso(holAdj(d,c)); if(ri>afterIso) return ri; } } d=addDays(d,1); } return null; }
   const sm=st.getFullYear()*12+st.getMonth(); let k=Math.max(sm,after.getFullYear()*12+after.getMonth()-1);
-  for(let i=0;i<400;i++,k++){ if((k-sm)%ev!==0) continue; const y=Math.floor(k/12), m=k%12; const r=sc.mode==="monthNth"?nthDowDate(y,m,+sc.nth,+sc.dow):monthDayDate(y,m,+sc.day,sc.shift); if(r){ const ri=iso(r); if(ri>afterIso&&ri>=iso(st)) return ri; } } return null; }
-const nextDue = pl => { if(!isRule(pl)) return iso(addDays(parseD(pl.lastDone),pl.freqDays)); const from=pl.lastDue||iso(addDays(parseD(pl.sched.start||iso(today)),-1)); return occAfter(pl.sched,from)||iso(addDays(today,3650)); };
-const stepDue = (pl,d) => isRule(pl)?(occAfter(pl.sched,d)||iso(addDays(parseD(d),3650))):iso(addDays(parseD(d),Math.max(1,pl.freqDays)));
+  for(let i=0;i<400;i++,k++){ if((k-sm)%ev!==0) continue; const y=Math.floor(k/12), m=k%12; const r=sc.mode==="monthNth"?holAdj(nthDowDate(y,m,+sc.nth,+sc.dow),c):monthDayDate(y,m,+sc.day,sc.shift,c); if(r){ const ri=iso(r); if(ri>afterIso&&ri>=iso(st)) return ri; } } return null; }
+const nextDue = pl => { if(!isRule(pl)) return iso(addDays(parseD(pl.lastDone),pl.freqDays)); const from=pl.lastDue||iso(addDays(parseD(pl.sched.start||iso(today)),-1)); return occAfter(pl.sched,from,plCountry(pl))||iso(addDays(today,3650)); };
+const stepDue = (pl,d) => isRule(pl)?(occAfter(pl.sched,d,plCountry(pl))||iso(addDays(parseD(d),3650))):iso(addDays(parseD(d),Math.max(1,pl.freqDays)));
 function schedLabel(pl,short){ const sc=pl&&pl.sched; const ev=Math.max(1,parseInt(sc&&sc.every)||1);
   if(!isRule(pl)) return short?(pl.freqDays+"d"):"Every "+pl.freqDays+" days after last done";
   const per=ev===1?"every month":ev===3?"every 3 months (quarterly)":ev===6?"every 6 months":ev===12?"every year":"every "+ev+" months";
   if(sc.mode==="weekly") return short?(ev===1?"Weekly":"Every "+ev+" wks")+" · "+DOW_N[sc.dow-1].slice(0,3):(ev===1?"Every ":"Every "+ev+" weeks on ")+DOW_N[sc.dow-1];
   if(sc.mode==="monthNth") return short?`${NTH_N[sc.nth]} ${DOW_N[sc.dow-1].slice(0,3)} · ${ev===1?"monthly":ev===3?"quarterly":ev===12?"yearly":ev+"-monthly"}`:`${NTH_N[sc.nth]} ${DOW_N[sc.dow-1]} of ${per}`;
-  return short?`Day ${sc.day} · ${ev===1?"monthly":ev===3?"quarterly":ev===12?"yearly":ev+"-monthly"}`:`Day ${sc.day} of ${per}${sc.shift==="none"?"":sc.shift==="prev"?" (Friday before if it falls on a weekend)":" (Monday after if it falls on a weekend)"}`; }
+  return short?`Day ${sc.day} · ${ev===1?"monthly":ev===3?"quarterly":ev===12?"yearly":ev+"-monthly"}`:`Day ${sc.day} of ${per}${sc.shift==="none"?"":sc.shift==="prev"?" (working day before if it falls on a weekend or public holiday)":" (next working day if it falls on a weekend or public holiday)"}`; }
 function pmState(pl){ const d=daysBetween(iso(today),nextDue(pl)); if(d<0) return {cls:"s-crit",label:"Overdue "+(-d)+"d",d}; if(d<=7) return {cls:"s-warn",label:d===0?"Due today":"Due in "+d+"d",d}; return {cls:"s-good",label:"Scheduled",d}; }
 const statusCls = {Running:"s-good",Degraded:"s-warn",Down:"s-crit",Maintenance:"s-info",Decommissioned:"s-mute"};
 const isLive = m => !!m && m.status!=="Decommissioned";
@@ -1711,23 +1722,25 @@ function vPM(el){
   const first=new Date(Y,Mo-1,1), last=new Date(Y,Mo,0); const start=addDays(first,-((first.getDay()+6)%7)); const end=addDays(last,6-((last.getDay()+6)%7));
   const nDays=Math.round((end-start)/864e5)+1; const tIso=iso(today); const cells=[];
   const pmWOs=D.wos.filter(w=>w.pmPlanId&&ids.includes(w.machineId));
+  const holCs=scopeCountry()?[scopeCountry()]:countryList(); const canHol=holCs.some(c=>can("pmEdit",c));
   for(let i=0;i<nDays;i++){ const d=iso(addDays(start,i)); const evs=[];
     if(d<=tIso) pmWOs.filter(w=>w.status==="Completed"&&w.completed===d).forEach(w=>{ const pl=D.pmPlans.find(p=>p.id===w.pmPlanId)||{id:w.pmPlanId,machineId:w.machineId,task:w.title}; evs.push({pl,kind:"dn",w}); });
     if(d>=tIso) plans.forEach(pl=>{ let nd=parseD(nextDue(pl));
       if(d===tIso&&iso(nd)<tIso) evs.push({pl,kind:"od"});
       let guard=0; while(iso(nd)<=d && guard++<800){ if(iso(nd)===d && iso(nd)>=tIso) evs.push({pl,kind:hasOpen(pl)&&iso(nd)===nextDue(pl)?"wo":""}); nd=parseD(stepDue(pl,iso(nd))); } });
-    cells.push({d,evs,out:d.slice(0,7)!==ym,past:d<tIso}); }
+    cells.push({d,evs,out:d.slice(0,7)!==ym,past:d<tIso,hol:holCs.filter(c=>isHol(c,d)).map(c=>[c,holMap(c)[d]])}); }
   const monthCount=cells.filter(c=>!c.out).reduce((a,c)=>a+c.evs.filter(e=>e.kind!=="dn").length,0), doneCount=cells.filter(c=>!c.out).reduce((a,c)=>a+c.evs.filter(e=>e.kind==="dn").length,0);
   const mLabel=first.toLocaleDateString(undefined,{month:"long",year:"numeric"});
   el.innerHTML=`<div class="head"><div><h2>PM schedule</h2><p>Recurring preventive maintenance plans. Next due = last done + frequency. Pick a month to look ahead, or back to see completed PMs.</p></div><button class="btn primary w" id="np" data-perm="pmEdit">+ New PM plan</button></div>
   <div class="card" style="margin-bottom:12px"><div class="calhead"><h3>${esc(mLabel)} <span class="small muted" style="font-weight:400">${monthCount?monthCount+" PM due":""}${monthCount&&doneCount?" · ":""}${doneCount?doneCount+" completed":""}${!monthCount&&!doneCount?"Nothing scheduled":""}</span></h3>
-    <button class="btn sm" id="cPrev" title="Previous month">‹</button><input type="month" id="cMonth" value="${esc(ym)}"><button class="btn sm" id="cNext" title="Next month">›</button>${ym!==tIso.slice(0,7)?`<button class="btn sm" id="cToday">Today</button>`:""}</div>
+    <button class="btn sm" id="cPrev" title="Previous month">‹</button><input type="month" id="cMonth" value="${esc(ym)}"><button class="btn sm" id="cNext" title="Next month">›</button>${ym!==tIso.slice(0,7)?`<button class="btn sm" id="cToday">Today</button>`:""}<button class="btn sm" id="cHol" title="See and set public holidays for each country">Public holidays</button></div>
   <div class="cal">${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d=>`<div class="dh">${d}</div>`).join("")}
-  ${cells.map(c=>`<div class="day ${c.d===tIso?"today":""} ${c.out?"out":""} ${c.past&&!c.out?"past":""}"><span class="n">${parseD(c.d).getDate()}${c.out&&parseD(c.d).getDate()===1?" "+parseD(c.d).toLocaleDateString(undefined,{month:"short"}):""}</span>
+  ${cells.map(c=>`<div class="day ${c.d===tIso?"today":""} ${c.out?"out":""} ${c.past&&!c.out?"past":""} ${c.hol.length?"isHol":""}"><span class="n ${c.hol.length||jsDow(parseD(c.d))>5?"off":""}" ${canHol?`data-hd="${c.d}" title="${c.hol.length?"Change or remove the public holiday":"Flag as a public holiday"}"`:""}>${parseD(c.d).getDate()}${c.out&&parseD(c.d).getDate()===1?" "+parseD(c.d).toLocaleDateString(undefined,{month:"short"}):""}</span>
+    ${c.hol.map(([hc,nm])=>`<span class="hol" title="${esc("Public holiday in "+countryName(hc)+": "+nm)}">${holCs.length>1?esc(hc)+" · ":""}${esc(nm)}</span>`).join("")}
     ${c.evs.slice(0,4).map(e=>e.kind==="dn"?`<span class="ev dn" data-wid="${esc(e.w.id)}" title="${esc("Completed: "+e.w.id+" · "+e.pl.machineId+" · "+e.pl.task)}">✓ ${esc((M(e.pl.machineId)||{}).name||e.pl.machineId)} · ${esc(String(e.pl.task).split(":")[0])}</span>`
       :`<span class="ev ${e.kind}" data-pl="${esc(e.pl.id)}" data-d="${esc(e.kind==="od"?nextDue(e.pl):c.d)}" title="${esc((e.kind==="od"?"Overdue since "+fmtD(nextDue(e.pl))+" · ":e.kind==="wo"?"Work order open · ":"")+e.pl.machineId+" · "+e.pl.task+" · click for details"+(can("pmEdit")&&!hasOpen(e.pl)?" and to create the work order":""))}">${e.kind==="od"?"⚠ ":""}${esc((M(e.pl.machineId)||{}).name||e.pl.machineId)} · ${esc(String(e.pl.task).split(":")[0])}</span>`).join("")}
     ${c.evs.length>4?`<span class="muted">+${c.evs.length-4} more</span>`:""}</div>`).join("")}</div>
-  <div class="callegend"><span><i style="background:var(--accent)"></i>Scheduled</span><span><i style="background:var(--warning)"></i>Work order open</span><span><i style="background:var(--critical)"></i>Overdue (shown on today)</span><span><i style="background:var(--good)"></i>Completed</span><span class="muted">Click a PM to see details${can("pmEdit")?" or create its work order":""}</span></div></div>
+  <div class="callegend"><span><i style="background:var(--accent)"></i>Scheduled</span><span><i style="background:var(--warning)"></i>Work order open</span><span><i style="background:var(--critical)"></i>Overdue (shown on today)</span><span><i style="background:var(--good)"></i>Completed</span><span><i style="background:color-mix(in srgb,var(--critical) 30%,transparent)"></i>Public holiday (PM dates move off it, as for a weekend)</span><span class="muted">Click a PM to see details${can("pmEdit")?" or create its work order":""}${canHol?" · click a date to flag a public holiday":""}</span></div></div>
   <div class="card"><div class="tablewrap"><table><tr><th>Plan</th><th>Machine</th><th>Tasks</th><th>Schedule</th><th class="num">Est. hrs</th><th>Technician</th><th>Last done</th><th>Next due</th><th>Status</th><th></th></tr>
   ${plans.map(pl=>{const s=pmState(pl); return `<tr><td><b>${esc(pl.id)}</b>${pl.task?`<br><span>(${esc(pl.task)})</span>`:""}</td><td>${esc(pl.machineId)}${pl.component||(M(pl.machineId)||{}).components?`<br><span class="small muted">${pl.component?"› "+esc(compShort(M(pl.machineId),pl.component))+" · ":""}${esc(modulesLabel(M(pl.machineId),pl))}</span>`:""}</td><td>${(pl.checklist||[]).length?"":'<span class="muted small">No tasks</span>'}${(pl.checklist||[]).length?(()=>{ const c=normTasks(pl.checklist); const mods=new Set(c.filter(x=>x.mod&&!isGen(x.mod)&&!isCat(x.mod)).map(x=>x.mod)); const cats=new Set(c.filter(x=>isCat(x.mod)).map(x=>x.mod.split("::")[0])); const gen=c.filter(x=>isGen(x.mod)).length; return `<span class="small" title="${esc(c.map(x=>(x.mod?modName(M(pl.machineId),x.mod).split(" · ")[0]+(x.comp?" › "+x.comp:"")+": ":x.comp?x.comp+": ":"")+x.t).join("\n"))}">${c.filter(x=>!isInfo(x)).length} task${c.filter(x=>!isInfo(x)).length===1?"":"s"}${mods.size?" across "+mods.size+" module"+(mods.size>1?"s":""):""}${cats.size?" in "+cats.size+" categor"+(cats.size>1?"ies":"y"):""}${gen?" incl. "+gen+" general":""}</span>`; })():""}${pl.modules?`<br><span class="small muted" title="${esc(pl.modules.join(", "))}">${esc(pl.modules.slice(0,8).join(", "))}${pl.modules.length>8?" …":""}</span>`:""}</td><td class="small">${esc(schedLabel(pl,true))}${pl.autoWO?`<br><span class="muted" title="Work order is created automatically ${pl.autoWO.lead?pl.autoWO.lead+" day(s) before":"on"} the due date">auto WO${pl.autoWO.lead?" −"+pl.autoWO.lead+"d":""}</span>`:""}</td><td class="num">${pl.estHours}</td><td>${esc(pl.assignee)}</td><td>${fmtD(pl.lastDone)}</td><td>${fmtD(nextDue(pl))}</td><td>${pill(s.cls,s.label)}</td>
   <td>${hasOpen(pl)?`<span class="muted small">WO open</span>`:`<button class="btn sm w" data-wo="${esc(pl.id)}" data-perm="pmEdit">Create WO</button>`} <button class="btn sm w" data-ed="${esc(pl.id)}" data-perm="pmEdit">Edit</button> <button class="btn sm w" data-cpy="${esc(pl.id)}" data-perm="pmEdit" title="Use as template for a new PM plan">Copy</button></td></tr>`;}).join("")}</table>
@@ -1737,11 +1750,61 @@ function vPM(el){
   el.querySelector("#cPrev").onclick=()=>shift(-1); el.querySelector("#cNext").onclick=()=>shift(1);
   el.querySelector("#cMonth").onchange=e=>{ if(/^\d{4}-\d{2}$/.test(e.target.value)){ vPM.month=e.target.value; render(); } };
   const ct=el.querySelector("#cToday"); if(ct) ct.onclick=()=>{ vPM.month=null; render(); };
+  el.querySelector("#cHol").onclick=()=>holList(holCs,Y);
+  el.querySelectorAll("[data-hd]").forEach(b=>b.onclick=()=>holDayForm(b.dataset.hd,holCs));
   el.querySelectorAll("[data-wid]").forEach(b=>b.onclick=()=>woDetail(b.dataset.wid));
   el.querySelectorAll("[data-wo]").forEach(b=>b.onclick=()=>createPmWO(D.pmPlans.find(p=>p.id===b.dataset.wo)));
   el.querySelectorAll("[data-ed]").forEach(b=>b.onclick=()=>pmForm(D.pmPlans.find(p=>p.id===b.dataset.ed)));
   el.querySelectorAll("[data-cpy]").forEach(b=>b.onclick=()=>pmForm(D.pmPlans.find(p=>p.id===b.dataset.cpy),true));
   el.querySelectorAll("[data-pl]").forEach(b=>b.onclick=()=>{ const pl=D.pmPlans.find(p=>p.id===b.dataset.pl); if(pl) pmCalEvent(pl,b.dataset.d); });
+}
+/* public holidays: flag one date (per-country ticks) or manage a country's list for a year */
+const setSettings=data=>withMeta(()=>{ const r=db.doc("settings/app"); return r.get().then(sn=>sn.exists?r.update(clean(data)):r.set(clean(data))); },{op:"update",path:"settings/app",fields:diffFor("settings/app",data)});
+const holArr = c => JSON.parse(JSON.stringify(((D.settings.holidays||{})[c])||[])).filter(x=>x&&x.d);
+const HOL_NOTE=`PM plans treat a public holiday like a weekend: a plan whose date lands on it moves to the next working day, or the working day before if the plan is set that way. Only plans for machines in that country move. Plans that repeat every N days after the last service aren't moved.`;
+function holDayForm(d,cs){ const mine=cs.filter(c=>can("pmEdit",c)); if(!mine.length){ guard("pmEdit"); return; }
+  const have=mine.filter(c=>isHol(c,d)); const nm0=have.length?holMap(have[0])[d]:"";
+  const pre=have.length?have:(scopeCountry()&&mine.includes(scopeCountry())?[scopeCountry()]:mine.length===1?mine:[]);
+  const others=cs.filter(c=>!mine.includes(c)&&isHol(c,d));
+  modal(`<h3>Public holiday · ${esc(parseD(d).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"long",year:"numeric"}))}</h3>
+    <p class="small muted">${HOL_NOTE}</p>
+    <label>Holiday name<input name="hn" value="${esc(nm0)}" placeholder="e.g. National Day" maxlength="60"></label>
+    <div class="small" style="margin:10px 0 4px"><b>Applicable country</b> <span class="muted">· tick every country where this is a public holiday</span></div>
+    <div class="row" style="flex-wrap:wrap;gap:6px 14px">${mine.map(c=>`<label class="row" style="gap:5px;align-items:center;font-weight:400;margin:0"><input type="checkbox" data-hc="${esc(c)}" ${pre.includes(c)?"checked":""} style="width:auto"> ${esc(countryName(c))}${isHol(c,d)&&holMap(c)[d]!==nm0?` <span class="small muted">(${esc(holMap(c)[d])})</span>`:""}</label>`).join("")}</div>
+    ${others.length?`<p class="small muted" style="margin-top:8px">Also a holiday in ${others.map(c=>esc(countryName(c))).join(", ")} (your role can't change those).</p>`:""}
+    <div class="actions">${have.length?`<button class="btn danger" id="hrm">Remove holiday</button>`:""}<button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Save</button></div>`,md=>{
+    const write=async(sel,nm)=>{ const upd={}, add=[], rm=[];
+      mine.forEach(c=>{ const was=isHol(c,d), now=sel.includes(c); if(!was&&!now) return; if(was&&now&&holMap(c)[d]===nm) return;
+        const arr=holArr(c).filter(x=>x.d!==d); if(now){ arr.push({d,name:nm}); add.push(countryName(c)); } else rm.push(countryName(c)); arr.sort((a,b)=>a.d.localeCompare(b.d)); upd[c]=arr; });
+      if(!Object.keys(upd).length){ closeModal(); return; }
+      const msg=[add.length?`${fmtD(d)} ${parseD(d).getFullYear()} ${nm} set as a public holiday in ${add.join(", ")}`:"",rm.length?`${fmtD(d)} ${parseD(d).getFullYear()} no longer a public holiday in ${rm.join(", ")}`:""].filter(Boolean).join(" · ");
+      if(await save([setSettings({holidays:upd})],msg)) closeModal(); };
+    md.querySelector("#ok").onclick=busy(md.querySelector("#ok"),async()=>{ const nm=val(md,"hn"); const sel=[...md.querySelectorAll("[data-hc]")].filter(x=>x.checked).map(x=>x.dataset.hc);
+      if(!sel.length&&!have.length){ toast("Tick at least one country"); return; } if(sel.length&&!nm){ toast("Enter the holiday name"); return; } await write(sel,nm); });
+    const rmb=md.querySelector("#hrm"); if(rmb) rmb.onclick=busy(rmb,()=>write([],""));
+    setTimeout(()=>{ const i=md.querySelector('[name="hn"]'); if(i) i.focus(); },30); });
+}
+function holList(cs,year){ const mineC=countriesOf(ME); let c=scopeCountry()&&cs.includes(scopeCountry())?scopeCountry():(cs.find(x=>mineC.includes(x))||cs[0]); let y=+year||today.getFullYear(); const work={};
+  const arrOf=k=>work[k]||(work[k]=holArr(k)); const ys=[...new Set([y-1,y,y+1,y+2,today.getFullYear()])].sort();
+  modal(`<h3>Public holidays</h3><p class="small muted">${HOL_NOTE}</p>
+    <div class="row" style="gap:10px;align-items:end;flex-wrap:wrap"><label style="margin:0">Country<select name="hc">${cs.map(k=>`<option value="${esc(k)}" ${k===c?"selected":""}>${esc(countryName(k))}</option>`).join("")}</select></label><label style="margin:0">Year<select name="hy">${ys.map(k=>`<option ${k===y?"selected":""}>${k}</option>`).join("")}</select></label></div>
+    <div id="hl" style="margin-top:10px"></div>
+    <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Save</button></div>`,md=>{
+    const hl=md.querySelector("#hl");
+    const draw=()=>{ const ed=can("pmEdit",c); const list=arrOf(c).filter(x=>x.d.slice(0,4)===String(y)).sort((a,b)=>a.d.localeCompare(b.d));
+      hl.innerHTML=(list.length?`<div class="tablewrap"><table><tr><th>Date</th><th>Holiday</th><th></th></tr>${list.map(x=>`<tr><td style="white-space:nowrap">${esc(parseD(x.d).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short"}))}</td><td>${esc(x.name)}</td><td class="num">${ed?`<button class="btn sm" data-hx="${esc(x.d)}" title="Remove this holiday">✕</button>`:""}</td></tr>`).join("")}</table></div>`
+        :`<div class="empty">No public holidays set for ${esc(countryName(c))} in ${y}</div>`)
+        +(ed?`<div class="row" style="gap:8px;align-items:end;margin-top:10px;flex-wrap:wrap"><label style="margin:0">Date<input type="date" name="nd" min="${ys[0]}-01-01" max="${ys[ys.length-1]}-12-31" value=""></label><label style="margin:0;flex:1;min-width:160px">Holiday name<input name="nn" maxlength="60" placeholder="e.g. National Day"></label><button class="btn" id="hadd" type="button">Add</button></div>`
+          :`<p class="small muted" style="margin-top:8px">Your role can't change the public holidays for ${esc(countryName(c))}.</p>`);
+      hl.querySelectorAll("[data-hx]").forEach(b=>b.onclick=()=>{ work[c]=arrOf(c).filter(x=>x.d!==b.dataset.hx); draw(); });
+      const ab=hl.querySelector("#hadd"); if(ab) ab.onclick=()=>{ const d=val(hl,"nd"), nm=val(hl,"nn"); if(!/^\d{4}-\d{2}-\d{2}$/.test(d)){ toast("Pick the date"); return; } if(!nm){ toast("Enter the holiday name"); return; }
+        work[c]=arrOf(c).filter(x=>x.d!==d).concat([{d,name:nm}]).sort((a,b)=>a.d.localeCompare(b.d)); if(+d.slice(0,4)!==y){ y=+d.slice(0,4); md.querySelector('[name="hy"]').value=String(y); } draw(); }; };
+    md.querySelector('[name="hc"]').onchange=e=>{ c=e.target.value; draw(); }; md.querySelector('[name="hy"]').onchange=e=>{ y=+e.target.value; draw(); };
+    md.querySelector("#ok").onclick=busy(md.querySelector("#ok"),async()=>{ const upd={}; Object.keys(work).forEach(k=>{ if(!can("pmEdit",k)) return; if(JSON.stringify(work[k])!==JSON.stringify(holArr(k).sort((a,b)=>a.d.localeCompare(b.d)))) upd[k]=work[k]; });
+      const pend=hl.querySelector('[name="nd"]'); if(pend&&pend.value&&!Object.keys(upd).length){ toast("Press Add to put the holiday on the list first"); return; }
+      if(!Object.keys(upd).length){ closeModal(); return; }
+      if(await save([setSettings({holidays:upd})],"Public holidays saved for "+Object.keys(upd).map(countryName).join(", "))) closeModal(); });
+    draw(); });
 }
 const pmWOChecklist = list => normTasks(list).map(x=>{ const o={t:x.t,mod:x.mod||null,done:false}; if(x.comp) o.comp=x.comp; Object.assign(o,tExtra(x)); if(isInfo(o)) o.done=true; return o; });
 const hash4 = str => { let h=0; for(const ch of String(str)) h=(h*31+ch.charCodeAt(0))>>>0; return h.toString(36).toUpperCase().slice(-4).padStart(4,"0"); };
@@ -1800,16 +1863,16 @@ function pmForm(pl,tpl){
     const schedObj=()=>{ const mode=smode.value; if(mode==="interval") return null; const o={mode,every:sst.every,start:sst.start}; if(mode==="monthNth"){ o.nth=sst.nth; o.dow=sst.dow; } if(mode==="monthDay"){ o.day=sst.day; o.shift=sst.shift; } if(mode==="weekly") o.dow=sst.dow; return o; };
     const sameSched=(a,b)=>JSON.stringify(a||null)===JSON.stringify(b||null);
     const freshLastDue=sc=>sc&&sc.start<=iso(today)?iso(addDays(today,-1)):null;
-    const planFor=()=>{ const sc=schedObj(); const tp={sched:sc,freqDays:sst.freq,lastDone:val(md,"last")||iso(today)}; if(sc) tp.lastDue=e&&sameSched(sc,pl.sched)?pl.lastDue:freshLastDue(sc); return tp; };
+    const planFor=()=>{ const sc=schedObj(); const mEl=md.querySelector('[name="machineId"]'); const tp={sched:sc,freqDays:sst.freq,lastDone:val(md,"last")||iso(today),country:mEl&&mEl.value?countryOfMachine(mEl.value):(pl.country||null)}; if(sc) tp.lastDue=e&&sameSched(sc,pl.sched)?pl.lastDue:freshLastDue(sc); return tp; };
     const prevS=()=>{ const tp=planFor(); const out=[]; let d=nextDue(tp); for(let i=0;i<4&&d;i++){ out.push(d); d=stepDue(tp,d); } sPrev.innerHTML=`<span class="muted">Next due:</span> ${out.map(x=>`<b>${parseD(x).toLocaleDateString(undefined,{weekday:"short",day:"numeric",month:"short",year:"numeric"})}</b>`).join(" · ")}`; };
     const drawS=()=>{ const mode=smode.value;
       sOpts.innerHTML=mode==="interval"?`<label>Every<span class="row" style="gap:6px;align-items:center"><input type="number" min="1" name="freq" value="${sst.freq}" style="width:80px"> days</span></label>`
         :mode==="monthNth"?`<label>On the${ssel("snth",[[1,"1st"],[2,"2nd"],[3,"3rd"],[4,"4th"],[-1,"last"]],sst.nth)}</label><label>Weekday${ssel("sdow",DOWS,sst.dow)}</label><label>of every${ssel("sev",MEV,sst.every)}</label><label>Starting from<input type="month" name="sstart" value="${sst.start.slice(0,7)}"></label>`
-        :mode==="monthDay"?`<label>Day<input type="number" min="1" max="31" name="sday" value="${sst.day}" style="width:70px"></label><label>of every${ssel("sev",MEV,sst.every)}</label><label>If it falls on a weekend${ssel("sshift",[["next","move to the Monday after"],["prev","move to the Friday before"],["none","keep the date"]],sst.shift)}</label><label>Starting from<input type="month" name="sstart" value="${sst.start.slice(0,7)}"></label>`
+        :mode==="monthDay"?`<label>Day<input type="number" min="1" max="31" name="sday" value="${sst.day}" style="width:70px"></label><label>of every${ssel("sev",MEV,sst.every)}</label><label>If it falls on a weekend or public holiday${ssel("sshift",[["next","move to the next working day"],["prev","move to the working day before"],["none","keep the date"]],sst.shift)}</label><label>Starting from<input type="month" name="sstart" value="${sst.start.slice(0,7)}"></label>`
         :`<label>Every${ssel("sev",[[1,"week"],[2,"2 weeks"],[3,"3 weeks"],[4,"4 weeks"]],sst.every)}</label><label>on${ssel("sdow",DOWS,sst.dow)}</label><label>Starting from<input type="date" name="sstartd" value="${sst.start}"></label>`;
       sOpts.querySelectorAll("input,select").forEach(x=>x.addEventListener("input",()=>{ readS(); prevS(); }));
       md.querySelector('[name=last]').closest("label").style.opacity=mode==="interval"?1:.75; prevS(); };
-    smode.onchange=()=>{ readS(); drawS(); }; md.querySelector('[name=last]').addEventListener("input",prevS);
+    smode.onchange=()=>{ readS(); drawS(); }; md.querySelector('[name=last]').addEventListener("input",prevS); { const mEl=md.querySelector('[name="machineId"]'); if(mEl) mEl.addEventListener("change",prevS); }
     const acb=md.querySelector('[name=auto]'), aco=md.querySelector('#autoOpts'); const syncA=()=>{ aco.style.opacity=acb.checked?1:.45; aco.querySelector("input").disabled=!acb.checked; }; acb.onchange=syncA; syncA();
     drawS();
     const msel=md.querySelector('[name="machineId"]'), csel=md.querySelector('[name="component"]'), box=md.querySelector("#modBox");
