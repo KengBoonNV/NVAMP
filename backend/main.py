@@ -553,14 +553,25 @@ def _copy_source():
 
 
 def _fetch(url: str, key: str, limit: int):
-    import urllib.error
-    import urllib.request
-    req = urllib.request.Request(url, headers={"X-API-Key": key, "User-Agent": "nvamp-file-copy"})
+    """GET one URL on the configured source environment.
+
+    http.client rather than urllib: it can only speak HTTP(S) to the one host in the URL, so no
+    file:// or ftp:// scheme, and it never follows redirects, so the X-API-Key header can't be
+    forwarded to another host. HTTPS certificates are verified (Python's default context)."""
+    import http.client
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    if u.scheme not in ("https", "http") or not u.hostname:
+        raise ValueError("Only http(s) source URLs are allowed")
+    conn_cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(u.hostname, u.port, timeout=60)
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status, r.read(limit + 1)
-    except urllib.error.HTTPError as e:
-        return e.code, e.read(2000)
+        conn.request("GET", (u.path or "/") + ("?" + u.query if u.query else ""),
+                     headers={"X-API-Key": key, "User-Agent": "nvamp-file-copy"})
+        r = conn.getresponse()
+        return r.status, r.read(limit + 1 if r.status == 200 else 2000)
+    finally:
+        conn.close()
 
 
 async def _source_files():
