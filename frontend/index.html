@@ -3552,8 +3552,10 @@ const mxCanEdit = d => can("wiEdit")||(d&&d.uploadedBy===ME);
 const MX_ALL="ALL";
 const mxCountryName = c => c===MX_ALL?"All countries":countryName(c);
 const mxInScope = d => { const m=d.machineId&&M(d.machineId); if(m) return inSite(m); if(d.country===MX_ALL) return true; if(SITE!=="All sites") return countryOfSite(SITE)===d.country; return inCountry(d.country); };
-const mxAsset = d => { const m=d.machineId&&M(d.machineId); return m?m.name+" · "+m.id:d.machineId?d.machineId:d.machineType?"All "+d.machineType+" machines"+(d.country===MX_ALL?" · all countries":""):""; };
-const mxlTypeOf = d => { const m=d.machineId&&M(d.machineId); return m?m.type:d.machineType||""; };
+/* machineType "ALL" = a document for every asset (a general procedure such as parts management or permit to work) */
+const MX_ANY="ALL", MX_ANY_L="All assets";
+const mxAsset = d => { const m=d.machineId&&M(d.machineId); return m?m.name+" · "+m.id:d.machineId?d.machineId:d.machineType===MX_ANY?MX_ANY_L+(d.country===MX_ALL?" · all countries":""):d.machineType?"All "+d.machineType+" machines"+(d.country===MX_ALL?" · all countries":""):""; };
+const mxlTypeOf = d => { const m=d.machineId&&M(d.machineId); return m?m.type:d.machineType===MX_ANY?MX_ANY_L:d.machineType||""; };
 const fmtSize = n => !n?"—":n<1024*1024?Math.max(1,Math.round(n/1024))+" KB":(n/1024/1024).toFixed(1)+" MB";
 const mxTitleOf = name => String(name||"Document").replace(/\.pdf$/i,"").replace(/^\s*procedure\s*#\s*\d+\s*[-–]\s*/i,"").replace(/[_]+/g," ").replace(/\s{2,}/g," ").trim()||"Document";
 /* a date in the file name, e.g. 2025-11-20, 20251120 or 20-11-2025 */
@@ -3574,10 +3576,10 @@ function mxCoverage(scoped){ const since=iso(addDays(new Date(),-365));
 function vMX(el){
   const f=vMX.f||(vMX.f={q:"",cat:"All categories",atype:"All asset types",yr:"All years",st:"All statuses",view:"docs"});
   const scoped=D.mxlib.filter(mxInScope);
-  const types=[...new Set(scoped.map(mxlTypeOf).filter(Boolean))].sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b));
+  const types=[...new Set(scoped.map(mxlTypeOf).filter(Boolean))].sort((a,b)=>(a===MX_ANY_L?-1:b===MX_ANY_L?1:0)||typeRank(a)-typeRank(b)||a.localeCompare(b));
   const years=[...new Set(scoped.map(d=>String(d.docDate||"").slice(0,4)).filter(Boolean))].sort().reverse();
   const stF=(MX_ST_F.find(x=>x[0]===f.st)||MX_ST_F[0])[1]; const q=f.q.toLowerCase();
-  const list=scoped.filter(d=>stF(d)&&(f.cat==="All categories"||d.category===f.cat)&&(f.atype==="All asset types"||mxlTypeOf(d)===f.atype)&&(f.yr==="All years"||String(d.docDate||"").startsWith(f.yr))
+  const list=scoped.filter(d=>stF(d)&&(f.cat==="All categories"||d.category===f.cat)&&(f.atype==="All asset types"||mxlTypeOf(d)===f.atype||(d.machineType===MX_ANY&&!d.machineId))&&(f.yr==="All years"||String(d.docDate||"").startsWith(f.yr))
     &&[d.title,d.filename,d.notes,d.category,mxAsset(d),d.machineId,mxlTypeOf(d),d.country,d.wiId].join(" ").toLowerCase().includes(q))
     .sort((a,b)=>String(b.docDate||"").localeCompare(String(a.docDate||""))||String(b.uploadedAt||"").localeCompare(String(a.uploadedAt||"")));
   const tot=scoped.reduce((a,d)=>a+(+d.size||0),0); const untagged=scoped.filter(d=>mxState(d).k==="tags").length;
@@ -3614,20 +3616,23 @@ function mxTagFields(d,upload){
   <label>Category<select name="category">${opts(MX_CATS,d.category||MX_CATS[0])}</select></label>
   <label>Asset type <span class="muted">(required)</span><select name="machineType"></select></label>
   <label>Machine <span class="muted">(or leave as all of the type)</span><select name="machineId"></select></label>
+  <p class="full small muted" id="mxAnyN" style="margin:-4px 0 0;display:none">All assets: for general procedures that aren't about one kind of machine, such as parts management or permit to work.</p>
   ${upload?"":`<label>Document date <span class="muted">(required)</span><input type="date" name="docDate" value="${esc(d.docDate||"")}"></label>`}
   <label class="full">Notes <span class="muted">(optional)</span><textarea name="notes" placeholder="e.g. Annual overhaul by vendor, includes belt replacement">${esc(d.notes||"")}</textarea></label>`; }
 function mxBindTags(md,d){
   const cs=md.querySelector('[name="country"]'), ts=md.querySelector('[name="machineType"]'), ms=md.querySelector('[name="machineId"]');
   let curT=d.machineType||((d.machineId&&M(d.machineId))||{}).type||"", curM=d.machineId||"";
   const fill=()=>{ const all=cs.value===MX_ALL; const live=D.machines.filter(m=>isLive(m)&&(all||(m.country||countryOfSite(m.site))===cs.value));
-    const seen=new Set(); const types=live.map(m=>m.type).filter(t=>t&&!seen.has(normType(t))&&seen.add(normType(t))).sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b)); if(curT&&!types.includes(curT)) types.push(curT);
-    ts.innerHTML=`<option value="">Choose the asset type…</option>`+types.map(t=>`<option ${t===curT?"selected":""}>${esc(t)}</option>`).join("");
+    const seen=new Set(); const types=live.map(m=>m.type).filter(t=>t&&!seen.has(normType(t))&&seen.add(normType(t))).sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b)); if(curT&&curT!==MX_ANY&&!types.includes(curT)) types.push(curT);
+    ts.innerHTML=`<option value="">Choose the asset type…</option><option value="${MX_ANY}" ${curT===MX_ANY?"selected":""}>${MX_ANY_L}</option>`+types.map(t=>`<option ${t===curT?"selected":""}>${esc(t)}</option>`).join("");
+    const an=md.querySelector("#mxAnyN"); if(an) an.style.display=curT===MX_ANY?"":"none";
+    if(curT===MX_ANY){ ms.disabled=true; ms.innerHTML=`<option value="">${all?"All assets in every country":"All assets"}</option>`; return; }
     const mm=live.filter(m=>!curT||normType(m.type)===normType(curT)).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
     ms.disabled=all; if(all){ ms.innerHTML=`<option value="">${curT?"All "+esc(curT)+" machines in every country":"All machines of the type, in every country"}</option>`; return; }
     ms.innerHTML=`<option value="">${curT?"All "+esc(curT)+" machines":"Choose a type first, or pick a machine"}</option>`+mm.map(m=>`<option value="${esc(m.id)}" ${m.id===curM?"selected":""}>${esc(m.id)} · ${esc(m.name||"")}</option>`).join("")+(curM&&!mm.some(m=>m.id===curM)?`<option value="${esc(curM)}" selected>${esc(curM)}</option>`:""); };
   cs.onchange=()=>{ curT=""; curM=""; fill(); }; ts.onchange=()=>{ curT=ts.value; curM=""; fill(); }; ms.onchange=()=>{ curM=ms.value; if(curM&&!curT){ curT=(M(curM)||{}).type||""; fill(); } };
   fill();
-  return ()=>{ const mid=cs.value===MX_ALL?null:(ms.value||null); const m=mid&&M(mid); const t={country:cs.value,category:val(md,"category"),machineType:(m&&m.type)||ts.value||null,machineId:mid,notes:val(md,"notes")};
+  return ()=>{ const mid=cs.value===MX_ALL||ts.value===MX_ANY?null:(ms.value||null); const m=mid&&M(mid); const t={country:cs.value,category:val(md,"category"),machineType:(m&&m.type)||ts.value||null,machineId:mid,notes:val(md,"notes")};
     const dd=md.querySelector('[name="docDate"]'); if(dd) t.docDate=dd.value||null; return t; };
 }
 const mxTagProblem = t => !t.machineType?"Choose the asset type (or a machine)":("docDate" in t&&!t.docDate)?"Set the document date":"";
@@ -3689,10 +3694,19 @@ function mxEdit(id){
       const patch=Object.assign({title},t,{updatedBy:ME,updatedAt:new Date().toISOString()}); if(await save([updDoc("mxlib/"+id,patch)],"Document details saved")){ Object.assign(d,patch); mxDetail(id); } });
   }); }
 /* old document → work instruction: start a draft from it, or link it to a WI that already covers the job */
-function mxConvert(id){
+function mxConvert(id,forType){
   const d=MX(id); if(!d) return; if(!mxCanAdd()){ toast("You don't have permission to draft work instructions"); return; }
   const gaps=mxGaps(d).filter(g=>g!=="category"); if(gaps.length){ toast("Add the "+gaps.join(" and ")+" first"); mxEdit(id); return; }
-  const m0=d.machineId&&M(d.machineId), type=(m0&&m0.type)||d.machineType;
+  const m0=d.machineId&&M(d.machineId), type=(m0&&m0.type)||(d.machineType===MX_ANY?forType:d.machineType);
+  if(!type){ /* an All assets document: a work instruction is written for one asset type, so ask which */
+    const live=D.machines.filter(m=>isLive(m)&&(d.country===MX_ALL||(m.country||countryOfSite(m.site))===d.country)), seen=new Set();
+    const types=live.map(m=>m.type).filter(t=>t&&!seen.has(normType(t))&&seen.add(normType(t))).sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b));
+    modal(`<h3>Convert to work instruction</h3><p class="small muted" style="margin-top:-6px">${esc(d.title)} · ${esc(mxAsset(d))}</p>
+    <div class="form"><label class="full">Asset type for the work instruction<select name="cvType"><option value="">Choose…</option>${types.map(t=>`<option>${esc(t)}</option>`).join("")}</select><span class="small muted">This document is tagged All assets. A work instruction belongs to one asset type; it shows on that type's work orders. Convert again for another type if needed.</span></label></div>
+    <div class="actions"><button class="btn" id="bk">Back</button><button class="btn primary" id="ok">Next</button></div>`,md=>{
+      md.querySelector("#bk").onclick=()=>mxDetail(id);
+      md.querySelector("#ok").onclick=()=>{ const t=val(md,"cvType"); if(!t){ toast("Choose the asset type"); return; } mxConvert(id,t); }; });
+    return; }
   const anyC=d.country===MX_ALL, myC=COUNTRY&&COUNTRY!=="All countries"?COUNTRY:null, regional=!m0&&anyC&&canRegionalWI();
   const rep=m0||D.machines.filter(m=>isLive(m)&&normType(m.type)===normType(type)&&(anyC?(!myC||(m.country||countryOfSite(m.site))===myC)&&can("wiDraft",m.country||countryOfSite(m.site)):(m.country||countryOfSite(m.site))===d.country)).sort((a,b)=>String(a.id).localeCompare(String(b.id)))[0];
   if(!rep){ toast(`No live ${type} machine${anyC?" you can draft for":" in "+countryName(d.country)} to attach the work instruction to`); return; }
