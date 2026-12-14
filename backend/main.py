@@ -435,6 +435,43 @@ async def delete_blob(asset_id: str, v: Viewer = Depends(current_viewer)):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- routes: MaintainX procedure → WI
+
+class MxConvertOut(BaseModel):
+    ok: bool
+    reason: str | None = None
+    title: str | None = None
+    code: str | None = None
+    mxNumber: str | None = None
+    exported: str | None = None
+    kind: str | None = None
+    description: str | None = None
+    safety: str | None = None
+    steps: list[dict[str, Any]] = []
+    images: list[dict[str, str]] = []  # {mime, data (base64)}; steps refer to them by index
+    droppedImages: int = 0
+
+
+@app.post("/api/mx/convert", response_model=MxConvertOut)
+async def mx_convert(asset: str = Query(...), v: Viewer = Depends(current_viewer)):
+    """Read a MaintainX procedure export (an uploaded PDF) into a work instruction draft."""
+    if not v.canWrite:
+        raise HTTPException(403, "read-only account")
+    if not re.fullmatch(r"[0-9a-f]{32}", asset):
+        raise HTTPException(404, "not found")
+    meta = await STORE.get_asset(asset)
+    if not meta:
+        raise HTTPException(404, "not found")
+    if meta.get("content_type") != "application/pdf":
+        return {"ok": False, "reason": "Only PDF documents can be read."}
+    data = await _blob_get(asset)
+    import mxparse
+    try:
+        return await run_in_threadpool(mxparse.convert, data)
+    except Exception:  # a PDF the parser can't follow: the page falls back to a blank draft
+        return {"ok": False, "reason": "This PDF couldn't be read as a MaintainX procedure."}
+
+
 # ---------------------------------------------------------------- routes: backup import
 
 BACKUP_COLLECTIONS = {"settings", "machines", "workorders", "pmplans", "parts", "prs", "partlog",

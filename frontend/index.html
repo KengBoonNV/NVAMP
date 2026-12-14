@@ -156,7 +156,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .cklist .tph{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}.cklist .tph a img{width:56px;height:42px;object-fit:cover;border-radius:4px;border:1px solid var(--border)}
 .cklist .cam{margin-left:auto;font-size:11px;color:var(--accent);cursor:pointer;white-space:nowrap;padding:2px 6px;border:1px solid var(--border);border-radius:6px}.cklist .cam input{display:none}
 .cklist .who{margin-left:auto;font-size:11px;color:var(--muted);white-space:nowrap}
-.wisteps{list-style:none;margin:0 0 8px;padding:0}.wistep{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--border)}.wistep .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}.wistep .b{flex:1;min-width:0}.wistep .tx{white-space:pre-wrap}.wistep textarea{width:100%;box-sizing:border-box}.wistep .photos{margin:6px 0 0}
+.wisteps{list-style:none;margin:0 0 8px;padding:0}.wistep{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--border)}.wistep .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}.wistep .b{flex:1;min-width:0}.wistep .tx{white-space:pre-wrap}.wisec{list-style:none;padding:14px 0 4px;font-weight:600;border-top:1px solid var(--border)}.wisec+.wistep{border-top:none}.wisec .nt{font-weight:400;color:var(--text-2);font-size:13px;margin-top:2px;white-space:pre-wrap}.wistep .sech{display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap}.wistep .sech input{flex:1;min-width:160px}.wistep .sech input[data-ssec]{font-weight:600}.wistep textarea{width:100%;box-sizing:border-box}.wistep .photos{margin:6px 0 0}
 .wibox{border:1px solid var(--border);border-left:4px solid var(--series-1);border-radius:8px;padding:8px 12px;margin:0 0 12px;background:var(--surface-2)}.wisafe{border:1px solid var(--border);border-left:4px solid var(--warn-ink);border-radius:8px;padding:8px 12px;margin:10px 0;background:var(--surface-2)}
 .photos{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}.photos .ph{position:relative;width:120px;height:90px;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:11px;text-align:center;color:var(--text-2)}
 .photos .ph img{width:100%;height:100%;object-fit:cover;cursor:zoom-in}.photos .ph .mvp{position:absolute;bottom:2px;right:2px;display:flex;gap:2px}.ph .mvp button{background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:4px;font-size:11px;padding:1px 5px;cursor:pointer}
@@ -3458,7 +3458,7 @@ const wiCanEdit = wi => can("wiEdit") || wiOwnDraft(wi);
 const wiVisible = wi => wi.status==="Published" || can("wiEdit") || wiOwnDraft(wi);
 const wiInScope = wi => { if(wi.allOfType) return !D.machines.length || siteMachines().some(m=>wiAppliesTo(wi,m)); const m=M(wi.machineId); return !m || inSite(m); };
 const wiPhotoCount = wi => (wi.steps||[]).reduce((a,s)=>a+(s.photos||[]).length,0);
-const wiStepsHtml = wi => `<ol class="wisteps">${(wi.steps||[]).map((s,i)=>`<li class="wistep"><span class="n">${i+1}</span><div class="b"><div class="tx">${esc(s.t)}</div>${(s.photos||[]).length?`<div class="photos">${s.photos.map((p,j)=>`<div class="ph"><a href="${esc(blobUrl(p))}" target="_blank" rel="noopener"><img src="${esc(blobUrl(p))}" alt="Step ${i+1} photo ${j+1}" loading="lazy"></a></div>`).join("")}</div>`:""}</div></li>`).join("")}</ol>`;
+const wiStepsHtml = wi => `<ol class="wisteps">${(wi.steps||[]).map((s,i)=>`${s.sec?`<li class="wisec">${esc(s.sec)}${s.note?`<div class="nt">${esc(s.note)}</div>`:""}</li>`:""}<li class="wistep"><span class="n">${i+1}</span><div class="b"><div class="tx">${esc(s.t)}</div>${(s.photos||[]).length?`<div class="photos">${s.photos.map((p,j)=>`<div class="ph"><a href="${esc(blobUrl(p))}" target="_blank" rel="noopener"><img src="${esc(blobUrl(p))}" alt="Step ${i+1} photo ${j+1}" loading="lazy"></a></div>`).join("")}</div>`:""}</div></li>`).join("")}</ol>`;
 /* published WIs for a work order: same machine, or written for every machine of its type; the
    matching sub-module first, then whole-system ones, then the rest of the machine's WIs */
 function wisForWO(w,m){ if(!m||!m.id) return [];
@@ -3555,7 +3555,7 @@ const mxInScope = d => { const m=d.machineId&&M(d.machineId); if(m) return inSit
 const mxAsset = d => { const m=d.machineId&&M(d.machineId); return m?m.name+" · "+m.id:d.machineId?d.machineId:d.machineType?"All "+d.machineType+" machines"+(d.country===MX_ALL?" · all countries":""):""; };
 const mxlTypeOf = d => { const m=d.machineId&&M(d.machineId); return m?m.type:d.machineType||""; };
 const fmtSize = n => !n?"—":n<1024*1024?Math.max(1,Math.round(n/1024))+" KB":(n/1024/1024).toFixed(1)+" MB";
-const mxTitleOf = name => String(name||"Document").replace(/\.pdf$/i,"").replace(/[_]+/g," ").trim()||"Document";
+const mxTitleOf = name => String(name||"Document").replace(/\.pdf$/i,"").replace(/^\s*procedure\s*#\s*\d+\s*[-–]\s*/i,"").replace(/[_]+/g," ").replace(/\s{2,}/g," ").trim()||"Document";
 /* a date in the file name, e.g. 2025-11-20, 20251120 or 20-11-2025 */
 const mxDateGuess = n => { let m=/(20\d{2})[-_.]?(0[1-9]|1[0-2])[-_.]?(0[1-9]|[12]\d|3[01])(?!\d)/.exec(n||""); if(m) return `${m[1]}-${m[2]}-${m[3]}`; m=/(?:^|\D)(0[1-9]|[12]\d|3[01])[-_.](0[1-9]|1[0-2])[-_.](20\d{2})/.exec(n||""); return m?`${m[3]}-${m[2]}-${m[1]}`:""; };
 const mxGaps = d => [!(d.machineId||d.machineType)&&"asset",!d.docDate&&"document date",!d.category&&"category"].filter(Boolean);
@@ -3705,21 +3705,40 @@ function mxConvert(id){
   <label class="full" data-cv="new">Title<input name="title" value="${esc(d.title||"")}"></label>
   <label data-cv="new">Type<select name="kind">${WI_KINDS.map(([v,l])=>`<option value="${v}" ${v===kind?"selected":""}>${l}</option>`).join("")}</select></label>
   <label data-cv="new">Asset<input value="${esc(m0?rep.id+" · "+(rep.name||""):"All "+type+" machines"+(regional?" · All Region":" in "+countryName(rep.country||countryOfSite(rep.site))))}" disabled></label>
+  ${d.file?`<div class="full small" data-cv="new" id="cvRd" style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2)">Reading the procedure…</div>`:""}
   ${cands.length?`<label class="full" data-cv="link" style="display:none">Work instruction<select name="wi">${cands.map(wi=>`<option value="${esc(wi.id)}">${esc(wi.id)} · ${esc(wi.title||"")} (${esc(wi.status||"Draft")}${wi.rev?" Rev "+wi.rev:""})</option>`).join("")}</select></label>`:""}
   <p class="full small muted" style="margin:0">The PDF stays in MX Libraries as the record. Once the work instruction is published, this document is marked <b>superseded</b> so technicians follow the standard procedure instead.</p></div>
   <div class="actions"><button class="btn" id="bk">Back</button><button class="btn primary" id="ok">Create draft</button></div>`,md=>{
     md.querySelector("#bk").onclick=()=>mxDetail(id); const ok=md.querySelector("#ok");
+    /* a MaintainX procedure export is read on the server into title, description, safety, steps and photos */
+    const rd=md.querySelector("#cvRd"), tIn=md.querySelector('[name="title"]'), mxRefOf=p=>[p.code,p.mxNumber?"#"+p.mxNumber:""].filter(Boolean).join(" · ");
+    const reading=!d.file?Promise.resolve(null):fetch("/api/mx/convert?asset="+encodeURIComponent(d.file),{method:"POST",credentials:"same-origin"}).then(r=>r.ok?r.json():null).catch(()=>null).then(r=>{
+      const px=r&&r.ok&&(r.steps||[]).length?r:null; if(!rd||!rd.isConnected) return px;
+      if(px){ const ns=px.steps.filter(s=>s.sec).length, np=(px.images||[]).length;
+        if(tIn&&tIn.value===d.title) tIn.value=px.title||d.title; const ks=md.querySelector('[name="kind"]'); if(ks&&px.kind) ks.value=px.kind;
+        rd.innerHTML=`<b>Read as MaintainX procedure${mxRefOf(px)?" "+esc(mxRefOf(px)):""}</b><br>${px.steps.length} step${px.steps.length===1?"":"s"}${ns?` in ${ns} section${ns===1?"":"s"}`:""} · ${np} photo${np===1?"":"s"}${px.description?" · description":""}${px.safety?" · safety notes":""}. The draft opens for you to check against the PDF before publishing.${px.droppedImages?` <span class="muted">${px.droppedImages} picture${px.droppedImages===1?"":"s"} from safety or reference sections ${px.droppedImages===1?"isn't":"aren't"} copied.</span>`:""}`; }
+      else rd.innerHTML=`<span class="muted">This PDF couldn't be read as a MaintainX procedure export, so the draft starts with one step for you to write out.</span>`;
+      return px; });
     const how=()=>(md.querySelector('[name="how"]:checked')||{}).value||"new";
     md.querySelectorAll('[name="how"]').forEach(r=>r.onchange=()=>{ md.querySelectorAll("[data-cv]").forEach(x=>x.style.display=x.dataset.cv===how()?"":"none"); ok.textContent=how()==="new"?"Create draft":"Link"; });
     ok.onclick=busy(ok,async()=>{ const now=new Date().toISOString(); const link={wiId:null,linkedAt:now,linkedBy:ME};
       if(how()==="link"){ const wid=val(md,"wi"); const w=WI(wid); if(!w){ toast("Choose the work instruction"); return; } link.wiId=wid;
         if(await save([updDoc("mxlib/"+id,link)],`${d.title} linked to ${wid}${w.status==="Published"?" and marked superseded":""}`)){ Object.assign(d,link); mxDetail(id); } return; }
       const title=val(md,"title"); if(!title){ toast("Give the work instruction a title"); return; }
-      const nid=genId("WI"); link.wiId=nid;
-      const desc=[d.notes||"",`Drafted from the MX Libraries document "${d.title}"${d.docDate?" dated "+fmtD(d.docDate)+" "+String(d.docDate).slice(0,4):""}. Open the source document from this work instruction, write the procedure out as numbered steps, add safety notes, then publish. Publishing marks the PDF as superseded.`].filter(Boolean).join("\n\n");
+      const lbl=ok.textContent; ok.textContent="Reading the procedure…"; const px=await reading;
+      const nid=genId("WI"); link.wiId=nid; const up=[];
+      let desc=[d.notes||"",`Drafted from the MX Libraries document "${d.title}"${d.docDate?" dated "+fmtD(d.docDate)+" "+String(d.docDate).slice(0,4):""}. Open the source document from this work instruction, write the procedure out as numbered steps, add safety notes, then publish. Publishing marks the PDF as superseded.`].filter(Boolean).join("\n\n");
+      let steps=[{t:`Write out the procedure from the source document "${d.title}" as numbered steps.`,photos:[]}], safety="";
+      if(px){ const ph=[];
+        for(let k=0;k<(px.images||[]).length;k++){ ok.textContent=`Copying photos ${k+1} of ${px.images.length}…`; const im=px.images[k];
+          const bin=Uint8Array.from(atob(im.data),c=>c.charCodeAt(0)); const r=await uploadFile(new File([bin],`${String(px.code||"mx").replace(/\W+/g,"-")}-photo-${k+1}.jpg`,{type:im.mime||"image/jpeg"}));
+          ph.push(r?{file:r.id,caption:""}:null); if(r) up.push(r.id); }
+        steps=px.steps.map(s=>Object.assign({t:s.t,photos:(s.images||[]).map(ix=>ph[ix]).filter(Boolean)},s.sec?{sec:s.sec}:{},s.sec&&s.note?{note:s.note}:{}));
+        desc=[px.description||d.notes||"",`Source: MaintainX procedure ${[px.code,px.mxNumber?"(#"+px.mxNumber+")":""].filter(Boolean).join(" ")||'"'+d.title+'"'}.`].filter(Boolean).join("\n\n"); safety=px.safety||""; }
+      ok.textContent=lbl;
       const data={title,kind:val(md,"kind"),machineId:rep.id,machineType:rep.type||"",machineLabel:rep.id+" · "+(rep.name||""),country:rep.country||countryOfSite(rep.site),allOfType:!m0,regional,component:null,componentName:null,
-        description:desc,safety:"",steps:[{t:`Write out the procedure from the source document "${d.title}" as numbered steps.`,photos:[]}],status:"Draft",rev:0,sourceMx:d.id,createdAt:now,createdBy:ME,updatedAt:now,updatedBy:ME};
-      if(!await save([setDoc("wis/"+nid,data),updDoc("mxlib/"+id,link)],`${nid} drafted from ${d.title}`)) return;
+        description:desc,safety,steps,status:"Draft",rev:0,sourceMx:d.id,mxRef:px?{code:px.code||null,number:px.mxNumber||null}:null,createdAt:now,createdBy:ME,updatedAt:now,updatedBy:ME};
+      if(!await save([setDoc("wis/"+nid,data),updDoc("mxlib/"+id,link)],`${nid} drafted from ${d.title}${px?` · ${steps.length} steps`:""}`)){ const a=up.length&&await getAssets(); if(a) for(const f of up) try{ await a.delete(f); }catch(_){} return; }
       Object.assign(d,link); closeModal(); for(let i=0;i<30&&!WI(nid);i++) await new Promise(r=>setTimeout(r,100)); wiForm(nid); });
   }); }
 
@@ -3746,13 +3765,13 @@ function wiDetail(id,backWo){
 function wiForm(id,pre){
   const e=id?WI(id):null; if(id&&!e) return; if(!(e&&wiOwnDraft(e))&&!guard("wiEdit")) return; const pub=can("wiEdit");
   const o=e?JSON.parse(JSON.stringify(e)):Object.assign({kind:"PM",status:"Draft",allOfType:false,steps:[]},pre||{});
-  o.steps=(o.steps||[]).map(s=>({t:s.t||"",photos:(s.photos||[]).filter(p=>p&&p.file)})); if(!o.steps.length) o.steps=[{t:"",photos:[]},{t:"",photos:[]},{t:"",photos:[]}];
+  o.steps=(o.steps||[]).map(s=>({t:s.t||"",photos:(s.photos||[]).filter(p=>p&&p.file),sec:s.sec||"",note:s.note||""})); if(!o.steps.length) o.steps=[{t:"",photos:[]},{t:"",photos:[]},{t:"",photos:[]}];
   const orig=new Set(((e&&e.steps)||[]).flatMap(s=>(s.photos||[]).map(p=>p.file))); const fresh=new Set();
   const ms=D.machines.filter(m=>(isLive(m)&&inCountry(m.country||countryOfSite(m.site)))||m.id===o.machineId).sort((a,b)=>typeRank(a.type)-typeRank(b.type)||String(a.type).localeCompare(String(b.type))||String(a.id).localeCompare(String(b.id)));
   const byType={}; ms.forEach(m=>(byType[m.type||"Other"]=byType[m.type||"Other"]||[]).push(m));
   const assetOpts=`<option value="">Choose an asset…</option>`+Object.entries(byType).map(([t,l])=>`<optgroup label="${esc(t)}">${l.map(m=>`<option value="${esc(m.id)}" ${m.id===o.machineId?"selected":""}>${esc(m.id+" · "+m.name+(m.site?" ("+m.site+")":""))}</option>`).join("")}</optgroup>`).join("");
   modal(`<h3>${e?"Edit "+esc(e.id):"New work instruction"}</h3>
-  <p class="small muted" style="margin-top:-6px">${e&&e.status==="Published"?`Saving changes to this published instruction makes it <b>Rev ${(e.rev||1)+1}</b>.`:e&&e.sourceWo&&e.status==="Draft"?`Drafted from ${esc(e.sourceWo)}. Turn the job's record into a procedure anyone can follow: reword the steps, add any missing ones, and move each photo to the step it shows.${pub?"":" A planner or engineer reviews and publishes it."}`:o._from?`Copied from ${esc(o._from)}. Step text is copied; add photos for this asset.`:"Fill in the template below. Save as Draft while you write it; Publish when it's ready for technicians."}</p>
+  <p class="small muted" style="margin-top:-6px">${e&&e.status==="Published"?`Saving changes to this published instruction makes it <b>Rev ${(e.rev||1)+1}</b>.`:e&&e.sourceMx&&e.status==="Draft"?`Converted from a MaintainX document in MX Libraries. Check each step against the source PDF (open it from the work instruction), tidy the wording, and move any photo to the step it shows.${pub?" Publishing marks the PDF as superseded.":" A planner or engineer reviews and publishes it."}`:e&&e.sourceWo&&e.status==="Draft"?`Drafted from ${esc(e.sourceWo)}. Turn the job's record into a procedure anyone can follow: reword the steps, add any missing ones, and move each photo to the step it shows.${pub?"":" A planner or engineer reviews and publishes it."}`:o._from?`Copied from ${esc(o._from)}. Step text is copied; add photos for this asset.`:"Fill in the template below. Save as Draft while you write it; Publish when it's ready for technicians."}</p>
   <div class="form wiedit">
   <label class="full">Title<input name="title" maxlength="140" placeholder="e.g. Replace induction belt" value="${esc(o.title||"")}"></label>
   <label>1. Asset<select name="machineId">${assetOpts}</select></label>
@@ -3770,7 +3789,7 @@ function wiForm(id,pre){
   <div class="row" style="justify-content:space-between;gap:8px;margin-top:14px;flex-wrap:wrap"><div>${e&&e.status!=="Published"?`<button class="btn danger" id="del">Delete</button>`:""}</div>
   <div class="row" style="gap:8px"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="sv">Save</button></div></div>`, md=>{
     const host=md.querySelector("#wiSteps"), msel=md.querySelector('[name="machineId"]'), aot=md.querySelector('[name="wiScope"]');
-    const sync=()=>host.querySelectorAll("[data-st]").forEach(t=>{ o.steps[+t.dataset.st].t=t.value; });
+    const sync=()=>{ host.querySelectorAll("[data-st]").forEach(t=>{ o.steps[+t.dataset.st].t=t.value; }); host.querySelectorAll("[data-ssec]").forEach(t=>{ o.steps[+t.dataset.ssec].sec=t.value; }); host.querySelectorAll("[data-snote]").forEach(t=>{ o.steps[+t.dataset.snote].note=t.value; }); };
     const aotLabel=()=>{ const m=M(msel.value), opt=v=>aot.querySelector('option[value="'+v+'"]'), note=md.querySelector("#aotL");
       if(!m||!m.type){ opt("machine").textContent="This machine only"; opt("country").textContent="All machines of this type in this country"; opt("region").textContent="All Region: every machine of this type in all countries"+(canRegionalWI()?"":" (regional editors only)"); note.textContent=""; return; }
       const c=m.country||countryOfSite(m.site), same=D.machines.filter(x=>isLive(x)&&normType(x.type)===normType(m.type)), nC=same.filter(x=>(x.country||countryOfSite(x.site))===c).length, nCt=new Set(same.map(x=>x.country||countryOfSite(x.site))).size;
@@ -3779,12 +3798,16 @@ function wiForm(id,pre){
       note.textContent=aot.value==="region"?"Shows on matching work orders in every country. Only regional editors (work instruction editors for every country) can change it.":aot.value==="country"?"Shows on matching work orders for this type in "+countryName(c)+" only.":""; };
     const noteVis=()=>{ md.querySelector("#noteL").style.visibility=e&&(e.status==="Published"||val(md,"status")==="Published")?"visible":"hidden"; };
     const draw=()=>{ host.innerHTML=o.steps.map((s,i)=>`<li class="wistep"><span class="n">${i+1}</span><div class="b">
+      ${s.sec||s.note||s._h?`<div class="sech"><input data-ssec="${i}" maxlength="120" placeholder="Section heading, e.g. Electrical cabinet" value="${esc(s.sec||"")}"><input data-snote="${i}" maxlength="400" placeholder="Note under the heading (optional)" value="${esc(s.note||"")}"><button type="button" class="btn sm" data-rmh="${i}" title="Remove the heading">✕</button></div>`:""}
       <textarea data-st="${i}" rows="2" placeholder="Step ${i+1}: what to do">${esc(s.t)}</textarea>
       <div class="photos" style="margin:6px 0 4px">${s.photos.map((p,j)=>`<div class="ph"><a href="${esc(blobUrl(p))}" target="_blank" rel="noopener"><img src="${esc(blobUrl(p))}" alt="Step ${i+1} photo ${j+1}"></a><button type="button" class="x" data-rmsp="${i}:${j}" title="Remove photo">✕</button>${o.steps.length>1?`<span class="mvp">${i?`<button type="button" data-mvp="${i}:${j}:-1" title="Move to step ${i}">↑</button>`:""}${i<o.steps.length-1?`<button type="button" data-mvp="${i}:${j}:1" title="Move to step ${i+2}">↓</button>`:""}</span>`:""}</div>`).join("")}</div>
       <div class="row" style="gap:6px;flex-wrap:wrap"><label class="btn sm" style="cursor:pointer"><span>📷 Add photo</span><input type="file" accept="image/jpeg,image/png,image/webp,image/*" multiple data-spin="${i}" hidden></label>
       <button type="button" class="btn sm" data-mv="${i}:-1" ${i?"":"disabled"} title="Move up">↑</button><button type="button" class="btn sm" data-mv="${i}:1" ${i<o.steps.length-1?"":"disabled"} title="Move down">↓</button>
+      ${s.sec||s.note||s._h?"":`<button type="button" class="btn sm" data-addh="${i}" title="Start a new section at this step">+ Heading</button>`}
       <button type="button" class="btn sm danger" data-rms="${i}" ${o.steps.length>1?"":"disabled"} title="Remove step">Remove step</button><span class="small muted">optional photo</span></div></div></li>`).join("");
       host.querySelectorAll("[data-mv]").forEach(b=>b.onclick=()=>{ sync(); const [i,d]=b.dataset.mv.split(":").map(Number); const t=o.steps[i]; o.steps[i]=o.steps[i+d]; o.steps[i+d]=t; draw(); });
+      host.querySelectorAll("[data-addh]").forEach(b=>b.onclick=()=>{ sync(); const i=+b.dataset.addh; o.steps[i]._h=true; draw(); const x=host.querySelector('[data-ssec="'+i+'"]'); if(x) x.focus(); });
+      host.querySelectorAll("[data-rmh]").forEach(b=>b.onclick=()=>{ sync(); const i=+b.dataset.rmh; Object.assign(o.steps[i],{sec:"",note:"",_h:false}); draw(); });
       host.querySelectorAll("[data-rms]").forEach(b=>b.onclick=()=>{ sync(); const i=+b.dataset.rms; if((o.steps[i].t||o.steps[i].photos.length)&&!confirm("Remove step "+(i+1)+"?")) return; o.steps.splice(i,1); draw(); });
       host.querySelectorAll("[data-rmsp]").forEach(b=>b.onclick=()=>{ sync(); const [i,j]=b.dataset.rmsp.split(":").map(Number); o.steps[i].photos.splice(j,1); draw(); });
       host.querySelectorAll("[data-mvp]").forEach(b=>b.onclick=()=>{ sync(); const [i,j,d]=b.dataset.mvp.split(":").map(Number); const [p]=o.steps[i].photos.splice(j,1); o.steps[i+d].photos.push(p); draw(); });
@@ -3802,14 +3825,14 @@ function wiForm(id,pre){
       if(await save([delDoc("wis/"+e.id)],e.id+" deleted")){ dropFresh(new Set()); const a=await getAssets(); if(a) for(const f of orig) try{ await a.delete(f); }catch(_){} closeModal(); } });
     const sv=md.querySelector("#sv"); sv.onclick=busy(sv,async()=>{ sync();
       const m=M(msel.value); const title=val(md,"title"), description=val(md,"description");
-      const steps=o.steps.map(s=>({t:String(s.t||"").trim(),photos:s.photos})).filter(s=>s.t||s.photos.length);
+      const steps=o.steps.map(s=>{ const x={t:String(s.t||"").trim(),photos:s.photos}, sec=String(s.sec||"").trim(), note=String(s.note||"").trim(); if(sec){ x.sec=sec; if(note) x.note=note; } return x; }).filter(s=>s.t||s.photos.length);
       if(!title){ toast("Give the work instruction a title"); return; } if(!m){ toast("Choose the asset"); return; } if(!description){ toast("Describe the job"); return; }
       if(!steps.length){ toast("Add at least one step"); return; } const bad=steps.findIndex(s=>!s.t); if(bad>=0){ toast("Step "+(bad+1)+" has a photo but no instruction"); return; }
       const status=val(md,"status"), now=new Date().toISOString(), comp=val(md,"component");
       if((aot.value==="region"||(e&&e.allOfType&&e.regional))&&!canRegionalWI()){ toast("Only regional editors (work instruction editors for every country) can create or change an All Region work instruction"); return; }
       const data={title,kind:val(md,"kind"),machineId:m.id,machineType:m.type||"",machineLabel:m.id+" · "+m.name,country:m.country||countryOfSite(m.site),allOfType:aot.value!=="machine",regional:aot.value==="region",
         component:comp||null,componentName:comp?compLabel(m,comp):null,description,safety:val(md,"safety"),steps,status,updatedAt:now,updatedBy:ME};
-      const content=x=>JSON.stringify([x.title,x.kind,x.machineId,!!x.allOfType,!!(x.allOfType&&x.regional),x.component||null,x.description,x.safety||"",(x.steps||[]).map(s=>[s.t,(s.photos||[]).map(p=>p.file)])]);
+      const content=x=>JSON.stringify([x.title,x.kind,x.machineId,!!x.allOfType,!!(x.allOfType&&x.regional),x.component||null,x.description,x.safety||"",(x.steps||[]).map(s=>[s.t,(s.photos||[]).map(p=>p.file),s.sec||"",s.note||""])]);
       let rev=e?(e.rev||0):0; const hist=(e&&e.history)||[];
       if(status==="Published"&&(!e||e.status!=="Published"||content(e)!==content(data))){ rev+=1; data.history=hist.concat([{rev,at:now,by:ME,note:val(md,"note")||(rev===1?"First issue":"Revised")}]); }
       data.rev=rev;

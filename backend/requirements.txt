@@ -3,3 +3,6 @@ uvicorn[standard]>=0.32
 asyncmy>=0.2.10          # OceanBase / MySQL-wire driver
 python-multipart>=0.0.18 # file uploads
 google-cloud-storage>=2.18,<3
+pdfminer.six>=20240706 # reading MaintainX procedure PDFs
+pypdf>=5.0
+Pillow>=11.0
