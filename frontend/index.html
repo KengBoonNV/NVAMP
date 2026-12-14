@@ -240,7 +240,7 @@ const genId = p => { const d=new Date(); return p+"-"+String(d.getFullYear()).sl
 const clean = o => JSON.parse(JSON.stringify(o));
 
 /* ---------- shared state (mirrors the shared database) ---------- */
-const D = {mxlib:[],opsch:[],wis:[],tickets:[],opssortq:[],opssort:[],opsdw:[],stocktakes:[],vendors:[],members:[],partlog:[],machines:[],parts:[],wos:[],pmPlans:[],prs:[],approvals:{},events:[],metrics:[],settings:{sites:[],techs:[],currency:"S$",defaultCountry:"SG",siteCountry:{},siteTypes:{},countries:{SG:"Singapore"}}};
+const D = {mxlib:[],opsch:[],wis:[],tickets:[],opssortq:[],opssort:[],opsdw:[],stocktakes:[],vendors:[],members:[],partlog:[],machines:[],parts:[],wos:[],pmPlans:[],prs:[],approvals:{},events:[],metrics:[],settings:{sites:[],currency:"S$",defaultCountry:"SG",siteCountry:{},siteTypes:{},countries:{SG:"Singapore"}}};
 const COLS = {machines:"machines",parts:"parts",workorders:"wos",pmplans:"pmPlans",prs:"prs"};
 let db=null, user=null, ME=null, CAN_WRITE=true, IS_APPROVER=false, IS_OWNER=false;
 let CONN="connecting"; const gotFirst=new Set(); const NEED=["machines","parts","workorders","pmplans","prs","approvals","events","metrics","settings"];
@@ -509,13 +509,13 @@ const woNextStatuses = cur => cur==="In progress"?["In progress","On hold","Comp
 const canWorkWO = w => { const c=(M(w.machineId)||{}).country; return can("woWorkAny",c) || (hasRole("technician") && isMine(w) && can("status",c)); };
 function applyPerms(root){ root.querySelectorAll("[data-perm]").forEach(e=>{ if(can(e.dataset.perm,e.dataset.country||undefined)) return;
   if(e.dataset.permMode==="disable") e.querySelectorAll("input,select,textarea,button").forEach(x=>x.disabled=true); else e.remove(); }); }
-/* technicians = people holding the Technician role; legacy names from the old list are kept for older records */
+/* technicians = people holding the Technician role; a name on an older record that isn't linked to an account is kept on that record only */
 const personName = uid => nameOf(uid, ((personOf(uid)||{}).name)||"Unnamed");
 function techPeople(){ const P=D.settings.people||{}; return Object.keys(P).filter(u=>(P[u].roles||[]).includes("technician")).map(u=>({id:u,name:personName(u)})).sort((a,b)=>a.name.localeCompare(b.name)); }
-function techOpts(selName,selId){ const tp=techPeople(); const legacy=tp.length?[]:(D.settings.techs||[]);
-  let h=tp.map(t=>`<option value="u:${esc(t.id)}" ${selId===t.id?"selected":""}>${esc(t.name)}</option>`).join("")+legacy.map(n=>`<option value="n:${esc(n)}" ${!selId&&n===selName?"selected":""}>${esc(n)}</option>`).join("");
+function techOpts(selName,selId){ const tp=techPeople();
+  let h=tp.map(t=>`<option value="u:${esc(t.id)}" ${selId===t.id?"selected":""}>${esc(t.name)}</option>`).join("");
   if(selId&&!tp.some(t=>t.id===selId)) h=`<option value="u:${esc(selId)}" selected>${esc(selName||nameOf(selId))} (no Technician role)</option>`+h;
-  else if(!selId&&selName&&!legacy.includes(selName)) h=`<option value="n:${esc(selName)}" selected>${esc(selName)} (not linked to an account)</option>`+h;
+  else if(!selId&&selName) h=`<option value="n:${esc(selName)}" selected>${esc(selName)} (not linked to an account)</option>`+h;
   return `<option value="">Unassigned</option>`+h; }
 function readAssignee(v){ v=v||""; if(v.startsWith("u:")){ const id=v.slice(2); return {assigneeId:id,assignee:personName(id)}; } return {assigneeId:"",assignee:v.startsWith("n:")?v.slice(2):v}; }
 function opts(arr,sel){ return arr.map(v=>`<option ${v===sel?"selected":""}>${esc(v)}</option>`).join(""); }
@@ -1406,7 +1406,10 @@ function vWOs(el){
   let list=D.wos.filter(w=>ids.has(w.machineId)||(w.machineLabel&&!M(w.machineId)&&looseIn(w)));
   if(f.status==="Open items") list=list.filter(openWO); else if(f.status!=="All") list=list.filter(w=>w.status===f.status);
   if(f.type!=="All") list=list.filter(w=>w.type===f.type);
-  if(f.tech!=="All") list=list.filter(w=>w.assignee===f.tech);
+  const asgKey=w=>w.assigneeId?"u:"+w.assigneeId:w.assignee?"n:"+w.assignee:"";
+  const asgOpts=(()=>{ const m=new Map(); techPeople().forEach(t=>m.set("u:"+t.id,t.name)); D.wos.forEach(w=>{ const k=asgKey(w); if(k&&!m.has(k)) m.set(k,w.assigneeId?nameOf(w.assigneeId,w.assignee||w.assigneeId):w.assignee); }); return [...m].sort((a,b)=>String(a[1]).localeCompare(String(b[1]))); })();
+  if(f.tech!=="All"&&!asgOpts.some(([k])=>k===f.tech)) f.tech="All";
+  if(f.tech!=="All") list=list.filter(w=>asgKey(w)===f.tech);
   if(f.q) list=list.filter(w=>(w.id+w.title+w.machineId+" "+(w.machineLabel||"")+" "+(w.component||"")+" "+((M(w.machineId)||{}).name||"")).toLowerCase().includes(f.q.toLowerCase()));
   /* date search: created / due / completed dates are ISO YYYY-MM-DD, so string comparison works */
   const inRange=(key,a,b)=>{ if(!a&&!b) return; if(a&&b&&a>b) [a,b]=[b,a]; list=list.filter(w=>{ const d=String(w[key]||"").slice(0,10); return !!d&&(!a||d>=a)&&(!b||d<=b); }); };
@@ -1416,7 +1419,7 @@ function vWOs(el){
   list.sort((a,b)=>(openWO(b)-openWO(a))||((pr[a.priority]??9)-(pr[b.priority]??9))||String(a.due).localeCompare(String(b.due)));
   el.innerHTML=`<div class="head"><div><h2>Work orders</h2><p>Preventive (PM) and corrective (CM) maintenance jobs for technicians.</p></div><div class="row"><button class="btn w" data-mximport="wos" data-perm="settings">Import CSV</button><button class="btn primary w" id="nw" data-perm="woCreate">+ New work order</button></div></div>
   <div class="filters"><select data-f="status">${opts(["Open items","All","Open","In progress","On hold","Completed"],f.status)}</select>
-  <select data-f="type">${opts(["All","PM","CM"],f.type)}</select><select data-f="tech">${opts(["All",...(D.settings.techs||[])],f.tech)}</select>
+  <select data-f="type">${opts(["All","PM","CM"],f.type)}</select><select data-f="tech" title="Assigned to"><option value="All">All assignees</option>${[["u:","People with an account"],["n:","Other names (imported or older records)"]].map(([p,g])=>{ const o=asgOpts.filter(([k])=>k.startsWith(p)); return o.length?`<optgroup label="${g}">${o.map(([k,l])=>`<option value="${esc(k)}" ${k===f.tech?"selected":""}>${esc(l)}</option>`).join("")}</optgroup>`:""; }).join("")}</select>
   <input data-f="q" placeholder="Search…" value="${esc(f.q)}">
   <span class="wodates"><span class="small muted">Created</span><input type="date" data-f="cFrom" value="${esc(f.cFrom)}" title="Created from (inclusive)"><span class="small muted">–</span><input type="date" data-f="cTo" value="${esc(f.cTo)}" title="Created to (inclusive)"></span>
   <span class="wodates"><span class="small muted">Due</span><input type="date" data-f="dFrom" value="${esc(f.dFrom)}" title="Due from (inclusive)"><span class="small muted">–</span><input type="date" data-f="dTo" value="${esc(f.dTo)}" title="Due to (inclusive)"></span>
@@ -1867,7 +1870,7 @@ function pmForm(pl,tpl){
   if(!D.machines.length){ toast("Add a machine first"); return; }
   if(!guard("pmEdit")) return;
   if(tpl&&pl){ const src=pl; pl=JSON.parse(JSON.stringify(src)); delete pl.id; pl.task=(src.task||"PM")+" (copy)"; pl.lastDone=iso(today); pl._from=src.id; }
-  const e=!!pl&&!tpl; pl=pl||{machineId:(liveMachines()[0]||D.machines.filter(isLive)[0]||D.machines[0]).id,task:"",freqDays:30,autoWO:{lead:0},estHours:2,assignee:(D.settings.techs||[])[0]||"",lastDone:iso(today)};
+  const e=!!pl&&!tpl; pl=pl||{machineId:(liveMachines()[0]||D.machines.filter(isLive)[0]||D.machines[0]).id,task:"",freqDays:30,autoWO:{lead:0},estHours:2,assignee:"",lastDone:iso(today)};
   modal(`<h3>${e?"Edit PM plan "+esc(pl.id):tpl?"New PM plan from template":"New PM plan"}</h3>${tpl?`<p class="small muted" style="margin-top:-6px">Copied from <b>${esc(pl._from)}</b>. Change the machine, modules, tasks or schedule as needed. Switching machine keeps the general sections, and keeps module tasks wherever the new machine has the same module code.</p>`:""}<div class="form">
   <label>Machine<select name="machineId">${machineOpts(pl.machineId)}</select></label><label>Technician<select name="assignee">${techOpts(pl.assignee,pl.assigneeId)}</select></label>
   <div class="full scoperow"><label>Sub-system / module<select name="component">${compOpts(M(pl.machineId),pl.component)}</select><span class="small muted">Pick the area, then tick the modules this PM covers.</span></label>
@@ -3384,7 +3387,6 @@ function vSettings(el){
       ${canAdmin?`<div class="actions"><button class="btn primary" id="sv">Save ${esc(sci.name)}</button></div>`:`<p class="small muted">Only Admins can change these.</p>`}</div>
     <div class="card"><h3>Shared lists</h3>
       <div class="form">
-        ${techPeople().length?"":`<label class="full">Technician names, not linked to accounts (one per line)<textarea name="techs" style="min-height:90px" ${canAdmin?"":"disabled"}>${esc((s.techs||[]).join("\n"))}</textarea><span class="small muted">Used until someone is given the Technician role in People &amp; roles.</span></label>`}
         <label class="full">All operations (one per line)<textarea name="ops" ${canAdmin?"":"disabled"}>${esc(operations().join("\n"))}</textarea><span class="small muted">Tick which ones each country runs under Countries &amp; sites.</span></label>
       </div>
       ${canAdmin?`<div class="actions"><button class="btn primary" id="svL">Save lists</button></div>`:""}</div>
@@ -3411,7 +3413,7 @@ function vSettings(el){
     await writeSettings(data,`${entry.name} saved`); });
   const svL=el.querySelector("#svL");
   if(svL) svL.onclick=busy(svL,async()=>{ if(!guard("settings")) return; const opsL=[...new Set(lines("ops"))]; if(!opsL.length){ toast("Keep at least one operation"); return; }
-    const data={operations:opsL}; if(el.querySelector('[name="techs"]')) data.techs=[...new Set(lines("techs"))]; await writeSettings(data,"Lists saved"); });
+    const data={operations:opsL}; await writeSettings(data,"Lists saved"); });
   const ap=el.querySelector("#addPerson"); if(ap) ap.onclick=addPersonForm;
   /* Owner only: remove a person — their roles and their member record. Work orders, logs and
      other history keep their id. Someone who can still sign in reappears with no role. */
@@ -3992,7 +3994,7 @@ async function connect(){
   db.collection("partlog").orderBy("t","desc").limit(2000).onSnapshot(s=>{ D.partlog=asList(s); scheduleRender(); },()=>{});
   if(ME) db.doc("prefs/"+ME).onSnapshot(s=>{ PREFS=s.exists?s.data():{}; scheduleRender(); },()=>{});
   subscribeAudit();
-  db.doc("settings/app").onSnapshot(s=>{ D.settings=Object.assign({sites:[],techs:[],currency:"S$"},s.exists?s.data():{}); if(!s.metadata.fromCache) markLoaded("settings"); else scheduleRender(); },onErr("settings"));
+  db.doc("settings/app").onSnapshot(s=>{ D.settings=Object.assign({sites:[],currency:"S$"},s.exists?s.data():{}); if(!s.metadata.fromCache) markLoaded("settings"); else scheduleRender(); },onErr("settings"));
 }
 
 let rz; addEventListener("resize",()=>{ clearTimeout(rz); rz=setTimeout(()=>{ if(!document.querySelector('.overlay')) render(); },200); });
