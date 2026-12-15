@@ -744,17 +744,96 @@ function vTickets(el){
     <td style="max-width:340px">${esc(tkTitle(t))}${t.errCode?` <span class="small muted">(${esc(t.errCode)})</span>`:""}${(t.photos||[]).length?` <span class="small muted" title="Photos">📷${t.photos.length}</span>`:""}${(t.reports||[]).length?`<br><span class="small s-info">+${t.reports.length} more report${t.reports.length>1?"s":""}</span>`:""}</td>
     <td>${mStatus(t.state)}</td><td>${esc(t.raisedName||nameOf(t.raisedBy))}<br><span class="small muted" title="${esc(fmtT(t.at))}">${ago(t.at)}</span></td><td>${pill(s.cls,s.label)}</td><td>${w?esc(w.id):t.woId?esc(t.woId):"—"}</td></tr>`; };
   const views=[["open","Open"],...(tri?[["review","Waiting for review"]]:[]),["mine","Raised by me"],["closed","Closed"],["all","All"]];
-  el.innerHTML=`<div class="head"><div><h2>Support tickets</h2><p>Requests for support from operations. The engineer on duty reviews each one and opens a corrective work order, linked to the ticket.</p></div><button class="btn primary w" id="nt" data-perm="ticket">+ Raise a ticket</button></div>
+  el.innerHTML=`<div class="head"><div><h2>Support tickets</h2><p>Requests for support from operations. The engineer on duty reviews each one and opens a corrective work order, linked to the ticket.</p></div><div class="row" style="gap:8px"><button class="btn w" id="ntPhone" data-perm="ticket" title="Link and QR code for the phone ticket page">📱 Raise on phone</button><button class="btn primary w" id="nt" data-perm="ticket">+ Raise a ticket</button></div></div>
   ${scopeSites.length||dutyCtl?`<div class="card" style="margin-bottom:12px;padding:10px 14px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div class="small"><span class="muted">On duty now · </span>${dutyLine||"no hubs in this view"}</div><div class="row" style="gap:6px">${dutyCtl}</div></div></div>`:""}
   ${tiles}
   <div class="filters"><div class="segbar" style="margin:0">${views.map(([k,l])=>`<button data-tv="${k}" class="${f.view===k?"on":""}">${l}${k==="review"&&waiting.length?" ("+waiting.length+")":""}</button>`).join("")}</div><input data-f="q" placeholder="Search tickets…" value="${esc(f.q)}"></div>
   <div class="card"><div class="tablewrap"><table><tr><th>Ticket</th><th>Machine</th><th>What's wrong</th><th>Reported</th><th>Raised by</th><th>Status</th><th>Work order</th></tr>${list.map(row).join("")}</table>${list.length?"":`<div class="empty">${CONN==="connecting"?"Loading…":f.view==="review"?"Nothing waiting for review.":f.view==="mine"?"You haven't raised any tickets in this view.":"No tickets here."}</div>`}</div></div>`;
   el.querySelector("#nt").onclick=()=>raiseTicket();
+  el.querySelector("#ntPhone").onclick=()=>phoneTicketQR();
   el.querySelectorAll("[data-tv]").forEach(b=>b.onclick=()=>{ f.view=b.dataset.tv; render(); });
   el.querySelectorAll("[data-f]").forEach(i=>i.addEventListener("input",()=>{ f[i.dataset.f]=i.value; render(); }));
   el.querySelectorAll("tr[data-tk]").forEach(r=>r.onclick=()=>ticketDetail(r.dataset.tk));
   const on=el.querySelector("#onDuty"); if(on) on.onclick=busy(on,()=>setDuty(el.querySelector("#dutySite").value));
   const off=el.querySelector("#offDuty"); if(off) off.onclick=busy(off,()=>setDuty(null));
+}
+/* QR code (byte mode, error correction M, versions 1-10) drawn as SVG. No library: follows ISO/IEC 18004. */
+const qrMatrix = (text, forceMask) => {
+  const ECC=[0,10,16,26,18,24,16,18,22,22,26], BLK=[0,1,1,1,2,2,4,4,4,5,5];
+  const bytes=[...new TextEncoder().encode(text)];
+  const rawMods=v=>{ let r=(16*v+128)*v+64; if(v>=2){ const n=Math.floor(v/7)+2; r-=(25*n-10)*n-55; if(v>=7) r-=36; } return r; };
+  const dataCw=v=>Math.floor(rawMods(v)/8)-ECC[v]*BLK[v];
+  let ver=1; for(;ver<=10;ver++){ if(4+(ver<10?8:16)+bytes.length*8<=dataCw(ver)*8) break; } if(ver>10) throw new Error("Link too long for a QR code");
+  /* data bits */
+  const bits=[]; const put=(val,len)=>{ for(let i=len-1;i>=0;i--) bits.push((val>>>i)&1); };
+  put(4,4); put(bytes.length,ver<10?8:16); bytes.forEach(b=>put(b,8));
+  const cap=dataCw(ver)*8; put(0,Math.min(4,cap-bits.length)); while(bits.length%8) bits.push(0);
+  for(let p=0xEC;bits.length<cap;p^=0xEC^0x11) put(p,8);
+  const data=[]; for(let i=0;i<bits.length;i+=8){ let b=0; for(let j=0;j<8;j++) b=(b<<1)|bits[i+j]; data.push(b); }
+  /* Reed-Solomon over GF(256) */
+  const mul=(x,y)=>{ let z=0; for(let i=7;i>=0;i--){ z=(z<<1)^((z>>>7)*0x11D); z^=((y>>>i)&1)*x; } return z; };
+  const deg=ECC[ver]; const div=new Array(deg).fill(0); div[deg-1]=1; let root=1;
+  for(let i=0;i<deg;i++){ for(let j=0;j<deg;j++){ div[j]=mul(div[j],root); if(j+1<deg) div[j]^=div[j+1]; } root=mul(root,2); }
+  const rem=d=>{ const r=new Array(deg).fill(0); d.forEach(b=>{ const f=b^r.shift(); r.push(0); div.forEach((c,i)=>r[i]^=mul(c,f)); }); return r; };
+  const nb=BLK[ver], raw=Math.floor(rawMods(ver)/8), nShort=nb-raw%nb, shortLen=Math.floor(raw/nb);
+  const blocks=[]; for(let i=0,k=0;i<nb;i++){ const d=data.slice(k,k+shortLen-deg+(i<nShort?0:1)); k+=d.length; const e=rem(d); if(i<nShort) d.push(0); blocks.push(d.concat(e)); }
+  const cw=[]; for(let i=0;i<blocks[0].length;i++) blocks.forEach((b,j)=>{ if(i!==shortLen-deg||j>=nShort) cw.push(b[i]); });
+  /* function patterns */
+  const N=ver*4+17; const mod=[...Array(N)].map(()=>new Array(N).fill(false)), fn=[...Array(N)].map(()=>new Array(N).fill(false));
+  const set=(x,y,d)=>{ mod[y][x]=d; fn[y][x]=true; };
+  for(let i=0;i<N;i++){ set(6,i,i%2===0); set(i,6,i%2===0); }
+  [[3,3],[N-4,3],[3,N-4]].forEach(([cx,cy])=>{ for(let dy=-4;dy<=4;dy++) for(let dx=-4;dx<=4;dx++){ const x=cx+dx,y=cy+dy; if(x<0||y<0||x>=N||y>=N) continue; const d=Math.max(Math.abs(dx),Math.abs(dy)); set(x,y,d!==2&&d!==4); } });
+  if(ver>1){ const n=Math.floor(ver/7)+2, step=Math.ceil((ver*4+4)/(n*2-2))*2; const pos=[6]; for(let p=N-7;pos.length<n;p-=step) pos.splice(1,0,p);
+    pos.forEach((a,i)=>pos.forEach((b,j)=>{ if((i===0&&j===0)||(i===0&&j===n-1)||(i===n-1&&j===0)) return; for(let dy=-2;dy<=2;dy++) for(let dx=-2;dx<=2;dx++) set(a+dx,b+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1); })); }
+  const drawFormat=mask=>{ const d=(0<<3)|mask; let r=d; for(let i=0;i<10;i++) r=(r<<1)^((r>>>9)*0x537); const b=((d<<10)|r)^0x5412; const g=i=>((b>>>i)&1)===1;
+    for(let i=0;i<=5;i++) set(8,i,g(i)); set(8,7,g(6)); set(8,8,g(7)); set(7,8,g(8)); for(let i=9;i<15;i++) set(14-i,8,g(i));
+    for(let i=0;i<8;i++) set(N-1-i,8,g(i)); for(let i=8;i<15;i++) set(8,N-15+i,g(i)); set(8,N-8,true); };
+  drawFormat(0);
+  if(ver>=7){ let r=ver; for(let i=0;i<12;i++) r=(r<<1)^((r>>>11)*0x1F25); const b=(ver<<12)|r; for(let i=0;i<18;i++){ const v=((b>>>i)&1)===1, a=N-11+i%3, c=Math.floor(i/3); set(a,c,v); set(c,a,v); } }
+  /* data, zig-zag from the bottom right */
+  let k=0; for(let right=N-1;right>=1;right-=2){ if(right===6) right=5;
+    for(let v=0;v<N;v++) for(let j=0;j<2;j++){ const x=right-j, up=((right+1)&2)===0, y=up?N-1-v:v; if(!fn[y][x]&&k<cw.length*8){ mod[y][x]=((cw[k>>>3]>>>(7-(k&7)))&1)===1; k++; } } }
+  /* mask: pick the one with the lowest penalty (runs, 2x2 blocks, finder-like patterns, dark/light balance) */
+  const M=[(x,y)=>(x+y)%2===0,(x,y)=>y%2===0,(x,y)=>x%3===0,(x,y)=>(x+y)%3===0,(x,y)=>(Math.floor(x/3)+Math.floor(y/2))%2===0,(x,y)=>x*y%2+x*y%3===0,(x,y)=>(x*y%2+x*y%3)%2===0,(x,y)=>((x+y)%2+x*y%3)%2===0];
+  const apply=m=>{ for(let y=0;y<N;y++) for(let x=0;x<N;x++) if(!fn[y][x]&&M[m](x,y)) mod[y][x]=!mod[y][x]; };
+  const penalty=()=>{ let p=0; const line=get=>{ let run=1; for(let i=1;i<=N;i++){ if(i<N&&get(i)===get(i-1)) run++; else { if(run>=5) p+=run-2; run=1; } }
+      const s=[...Array(N)].map((_,i)=>get(i)?1:0).join(""); const re=/(?=(10111010000|00001011101))/g; p+=40*((s.match(re)||[]).length); };
+    for(let y=0;y<N;y++) line(i=>mod[y][i]); for(let x=0;x<N;x++) line(i=>mod[i][x]);
+    for(let y=0;y<N-1;y++) for(let x=0;x<N-1;x++){ const c=mod[y][x]; if(c===mod[y][x+1]&&c===mod[y+1][x]&&c===mod[y+1][x+1]) p+=3; }
+    let dark=0; mod.forEach(r=>r.forEach(c=>{ if(c) dark++; })); p+=10*Math.floor(Math.abs(dark*20-N*N*10)/(N*N)); return p; };
+  let best=forceMask, bestP=Infinity;
+  if(best===undefined) for(let m=0;m<8;m++){ apply(m); drawFormat(m); const p=penalty(); if(p<bestP){ bestP=p; best=m; } apply(m); }
+  apply(best); drawFormat(best);
+  return {size:N, ver, mask:best, rows:mod};
+};
+const qrSvg = (text, px=200) => { const q=qrMatrix(text), n=q.size+8; let d="";
+  q.rows.forEach((r,y)=>r.forEach((c,x)=>{ if(c) d+=`M${x+4} ${y+4}h1v1h-1z`; }));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" width="${px}" height="${px}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`; };
+
+/* "Raise on phone": link + QR code for the phone page (/ticket), and a printable QR sticker for one machine (/ticket?m=<id>) */
+const phoneTicketUrl = mid => location.origin+"/ticket"+(mid?"?m="+encodeURIComponent(mid):"");
+function phoneTicketQR(){
+  const ms=liveMachines().slice().sort((a,b)=>String(a.site).localeCompare(String(b.site))||String(a.name).localeCompare(String(b.name)));
+  const sites=[...new Set(ms.map(m=>m.site||"Other"))];
+  const copy=t=>{ try{ navigator.clipboard.writeText(t).then(()=>toast("Link copied"),()=>toast("Copy blocked: select the link and copy it")); }catch(e){ toast("Copy blocked: select the link and copy it"); } };
+  modal(`<h3>Raise tickets on a phone</h3>
+  <p class="small muted">Scan with the phone camera, or send the link. People sign in with their Ninja Van Google account and see only hubs in the countries on their account.</p>
+  <div class="row" style="gap:18px;align-items:center;flex-wrap:wrap;margin:10px 0 4px"><div style="border:1px solid var(--border);border-radius:10px;padding:6px;background:#fff;line-height:0">${qrSvg(phoneTicketUrl(),190)}</div>
+    <div style="flex:1;min-width:220px"><div class="small muted">Phone ticket page</div><div style="word-break:break-all;margin:4px 0 10px"><a href="${esc(phoneTicketUrl())}" target="_blank" rel="noopener">${esc(phoneTicketUrl())}</a></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="qCopy">Copy link</button><button class="btn sm" id="qPrint">Print poster</button></div>
+      <p class="small muted" style="margin-top:10px">Tip: on the phone, use the browser's <b>Add to Home Screen</b> for an app-style icon.</p></div></div>
+  <h3 style="margin-top:16px">QR sticker for one machine</h3>
+  <p class="small muted">Scanning it opens the ticket form for that machine straight away.</p>
+  ${ms.length?`<select id="qM" style="width:100%"><option value="">Choose a machine…</option>${sites.map(st=>`<optgroup label="${esc(st)}">${ms.filter(m=>(m.site||"Other")===st).map(m=>`<option value="${esc(m.id)}">${esc(m.name)} · ${esc(m.id)}</option>`).join("")}</optgroup>`).join("")}</select><div id="qMout"></div>`:`<p class="small muted">No machines in the current country / site selection.</p>`}
+  <div class="actions"><button class="btn" data-close>Close</button></div>`, md=>{
+    const printQR=(title,sub,url)=>{ const w=window.open("","_blank"); if(!w){ toast("Allow pop-ups to print"); return; }
+      w.document.write(`<!doctype html><title>${esc(title)}</title><style>body{font-family:system-ui,sans-serif;text-align:center;margin:40px}h1{font-size:28px;margin:0 0 6px}p{margin:4px 0;color:#333}.u{font-size:12px;color:#666;word-break:break-all}svg{width:320px;height:320px;margin:18px 0}</style><h1>${esc(title)}</h1><p>${esc(sub)}</p>${qrSvg(url,320)}<p><b>Scan with your phone camera</b>, sign in with your Ninja Van Google account</p><p class="u">${esc(url)}</p><script>onload=()=>{print();}<\/script>`); w.document.close(); };
+    md.querySelector("#qCopy").onclick=()=>copy(phoneTicketUrl());
+    md.querySelector("#qPrint").onclick=()=>printQR("Machine problem? Raise a ticket","NVAMP · report it to maintenance from your phone",phoneTicketUrl());
+    const sel=md.querySelector("#qM"); if(sel) sel.onchange=()=>{ const out=md.querySelector("#qMout"); const m=M(sel.value); if(!m){ out.innerHTML=""; return; } const u=phoneTicketUrl(m.id);
+      out.innerHTML=`<div class="row" style="gap:18px;align-items:center;flex-wrap:wrap;margin-top:10px"><div style="border:1px solid var(--border);border-radius:10px;padding:6px;background:#fff;line-height:0">${qrSvg(u,150)}</div><div style="flex:1;min-width:200px"><b>${esc(m.name)}</b><div class="small muted">${esc(m.id)}${m.site?" · "+esc(m.site):""}</div><div class="small" style="word-break:break-all;margin:6px 0 8px">${esc(u)}</div><div class="row" style="gap:8px"><button class="btn sm" id="qMcopy">Copy link</button><button class="btn sm" id="qMprint">Print sticker</button></div></div></div>`;
+      out.querySelector("#qMcopy").onclick=()=>copy(u); out.querySelector("#qMprint").onclick=()=>printQR(m.name,"Problem with this machine? Scan to raise a ticket · "+m.id,u); };
+  });
 }
 function ticketDetail(id){ const t=D.tickets.find(x=>x.id===id); if(!t) return; const s=tkStatus(t); const m=M(t.machineId)||{id:t.machineId,name:t.machineId}; const w=tkWO(t);
   const tri=can("ticketTriage",t.country); const canConfirm=t.raisedBy===ME||can("ticket",t.country);
