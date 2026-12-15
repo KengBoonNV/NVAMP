@@ -32,7 +32,7 @@
   textarea { min-height:110px; resize:vertical; }
   input:focus, select:focus, textarea:focus { outline:2px solid var(--info); outline-offset:0; }
   .row { display:flex; gap:8px; align-items:center; }
-  .list { margin-top:8px; border:1px solid var(--border); border-radius:10px; overflow:hidden; max-height:46vh; overflow-y:auto; }
+  .list { margin-top:8px; border:1px solid var(--border); border-radius:10px; overflow:hidden; max-height:calc(100vh - 290px); min-height:200px; overflow-y:auto; }
   .list button { display:block; width:100%; text-align:left; background:var(--card); color:var(--fg); border:0; border-bottom:1px solid var(--border); padding:12px; font:inherit; }
   .list button:last-child { border-bottom:0; }
   .list button:active { background:var(--chip); }
@@ -260,7 +260,7 @@ function renderMine(mine){ $("#bar").hidden=true;
   const rows=mine.slice().sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,50);
   $("#main").innerHTML=rows.length?rows.map(t=>{ const s=tkStatus(t); const m=M(tkMachine(t))||{name:tkMachine(t)}; const o=S.open[t.id];
       return `<div class="card tkcard"><div class="row" style="justify-content:space-between"><span class="meta">${esc(t.id)} · ${ago(t.at)}</span><span class="pill ${s.k}">${esc(s.label)}</span></div>
-        <h3>${esc(m.name||tkMachine(t))}</h3><div>${esc(tkTitle(t))}</div>
+        <h3>${esc(m.name||tkMachine(t))}</h3>${o?"":`<div>${esc(tkTitle(t))}</div>`}
         ${o?`<div class="meta" style="margin-top:8px">${esc(m.id||"")}${t.module?" · "+esc(t.module):""} · ${esc((TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1])}${t.errCode?" · "+esc(t.errCode):""}</div>
           <p style="white-space:pre-wrap;margin:8px 0">${esc(t.desc)}</p>
           ${(t.photos||[]).length?`<div class="photos">${t.photos.map(p=>`<a class="ph" href="/api/blob/${esc(p)}" target="_blank" rel="noopener"><img src="/api/blob/${esc(p)}" alt="" loading="lazy"></a>`).join("")}</div>`:""}
