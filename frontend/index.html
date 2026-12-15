@@ -61,6 +61,9 @@ main{padding:22px 28px 60px;min-width:0}
 .btn:hover{background:var(--surface-2)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn.primary:hover{filter:brightness(1.07)}
+.btn:disabled,.btn:disabled:hover{opacity:.45;cursor:not-allowed;filter:none}
+.woacts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}.woacts .sp{flex:1}
+.btn.hold{border-color:var(--warn,#b7791f);color:var(--warn,#b7791f)}.btn.go{background:var(--good,#2f855a);border-color:var(--good,#2f855a);color:#fff}
 .btn.sm{padding:3px 9px;font-size:12px}
 .btn.danger{color:var(--critical-ink)}
 input,select,textarea{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:6px 9px}
@@ -504,8 +507,9 @@ const woPhotosHtml = (ph,edit) => (ph||[]).length ? ph.map((p,i)=>`<div class="p
 async function shrinkPhoto(file,max=1600){ try{ if(!/^image\/(jpeg|png|webp)$/i.test(file.type||"")) return file; const bm=await createImageBitmap(file); const k=Math.min(1,max/Math.max(bm.width,bm.height));
   if(k===1&&file.size<1.5e6) return file; const c=document.createElement("canvas"); c.width=Math.round(bm.width*k); c.height=Math.round(bm.height*k); c.getContext("2d").drawImage(bm,0,0,c.width,c.height);
   const b=await new Promise(r=>c.toBlob(r,"image/jpeg",0.85)); return b?new File([b],(file.name||"photo").replace(/\.[^.]+$/,"")+".jpg",{type:"image/jpeg"}):file; }catch(e){ return file; } }
-/* work order flow: Open → In progress (Start work) → Completed with sign-off; On hold pauses and resumes to In progress */
-const woNextStatuses = cur => cur==="In progress"?["In progress","On hold","Completed"]:cur==="On hold"?["On hold","In progress","Open"]:["Open","In progress","On hold"];
+/* work order flow, driven only by the buttons at the bottom of the work order:
+   Open → ▶ Start work → In progress ⇄ ⏸ On hold (Start work resumes) → ✓ Complete work, enabled once the sign-off is done */
+const WO_HINT = {"Open":"Press <b>▶ Start work</b> at the bottom when you begin.","In progress":"Pause with <b>⏸ On hold</b>. To finish: complete the tasks, sign off at the bottom, then press <b>✓ Complete work</b>.","On hold":"Paused. Press <b>▶ Start work</b> to carry on."};
 const canWorkWO = w => { const c=(M(w.machineId)||{}).country; return can("woWorkAny",c) || (hasRole("technician") && isMine(w) && can("status",c)); };
 function applyPerms(root){ root.querySelectorAll("[data-perm]").forEach(e=>{ if(can(e.dataset.perm,e.dataset.country||undefined)) return;
   if(e.dataset.permMode==="disable") e.querySelectorAll("input,select,textarea,button").forEach(x=>x.disabled=true); else e.remove(); }); }
@@ -1578,11 +1582,11 @@ function woDetail(id){
   <div class="kvgrid"><div>Type</div><div>${w.type==="PM"?"Preventive":"Corrective"}</div><div>Machine</div><div>${esc(m.id)} · ${esc(m.name)} ${m.site?"("+esc(m.site)+")":""}</div>${w.component?`<div>Sub-system</div><div>${esc(compLabel(m,w.component))}</div>`:""}${w.type==="PM"&&scopeModules(m,w.component||"").length?`<div>Modules in scope</div><div>${(w.modules||scopeModules(m,w.component||"").map(c=>c.code)).map(esc).join(", ")} <span class="small muted">(${esc(modulesLabel(m,w))})</span></div>`:""}
   <div>Created</div><div>${fmtD(w.created)}${w.createdBy?" by "+esc(nameOf(w.createdBy)):w.createdByName?" by "+esc(w.createdByName):""}${w.sourceUrl?` <span class="small muted">· imported from <a href="${esc(w.sourceUrl)}" target="_blank" rel="noopener">MaintainX</a>${w.category?" · "+esc(w.category):""}</span>`:""}${w.auto?` <span class="small muted">· automatically from ${esc(w.pmPlanId)}</span>`:""}${w.dueFor?` <span class="small muted">· PM due ${fmtD(w.dueFor)}</span>`:""}</div>${(w.tickets||[]).length?`<div>Requested by ticket</div><div>${w.tickets.map(x=>{ const tk=D.tickets.find(y=>y.id===x); return `<a href="#" data-tklink="${esc(x)}">${esc(x)}</a>${tk?` <span class="small muted">· ${esc(tk.raisedName||nameOf(tk.raisedBy))}: ${esc(tkTitle(tk))}${(tk.photos||[]).length?" · 📷"+tk.photos.length:""}</span>`:""}`; }).join("<br>")}</div>`:""}${w.startedAt||w.started?`<div>Started</div><div>${fmtD(String(w.startedAt||w.started).slice(0,10))}${w.startedBy?" by "+esc(nameOf(w.startedBy)):""}${w.lastStartedAt&&w.lastStartedAt!==w.startedAt?` <span class="small muted">· resumed ${fmtD(w.lastStartedAt.slice(0,10))}${w.lastStartedBy?" by "+esc(nameOf(w.lastStartedBy)):""}</span>`:""}</div>`:""}${done?`<div>Completed</div><div>${fmtD(w.completed)}${w.completedBy?" by "+esc(nameOf(w.completedBy)):w.completedByName?" by "+esc(w.completedByName):""} · downtime ${w.downtimeMin||0} min</div>`:""}</div>
   ${wiWoBlock(w,m)}
-  <div class="form"><label>Status<select name="status" ${dis}>${opts(canWork?woNextStatuses(w.status):["Open","In progress","On hold","Completed"],w.status)}</select>${canWork&&w.status!=="In progress"?`<span class="small muted">Use <b>Start work</b> when you begin. It can be completed, with your sign-off, once it's in progress.</span>`:canWork?`<span class="small muted">To complete: finish the tasks, sign off below, set Completed and save.</span>`:""}</label>
+  <div class="form"><label>Status<span class="row" style="gap:8px;align-items:center;min-height:34px"><b class="${woCls[w.status]||""}">● ${esc(w.status)}</b></span>${canWork&&WO_HINT[w.status]?`<span class="small muted">${WO_HINT[w.status]}</span>`:""}</label>
   <label>Assignee<select name="assignee" ${disA}>${techOpts(w.assignee,w.assigneeId)}</select>${!done&&!canWork&&!canAsg&&hasRole("technician")?`<span class="small muted">Assigned to someone else. You can view it; ask an engineer to reassign it to you.</span>`:""}</label>
   <label>Priority<select name="priority" ${disA}>${opts(["Critical","High","Medium","Low"],w.priority)}</select></label>
   <label>Due<input type="date" name="due" value="${esc(w.due)}" ${disA}></label>
-  <label class="full" id="dtWrap" style="display:none">Machine downtime caused (minutes)<input type="number" name="downtime" min="0" value="${w.downtimeMin||0}"></label>
+  <label class="full" id="dtWrap" ${canWork&&w.status==="In progress"?"":`style="display:none"`}>Machine downtime caused (minutes) <span class="small muted">recorded when you complete</span><input type="number" name="downtime" min="0" value="${w.downtimeMin||0}"></label>
   <label class="full">Notes / findings<textarea name="notes" ${dis}>${esc(w.notes)}</textarea></label></div>
   ${(w.checklist||[]).length?`<h3 style="margin-top:14px">Task checklist <span class="small muted" id="ckN">${ckProgress(w).done} of ${ckProgress(w).total} done</span></h3>
   <ul class="cklist">${(()=>{ const gl=w.genLinks||{}, gp=w.genPhotos||{}; const grouped=w.checklist.some(c=>c.mod)||Object.keys(gl).length>0||Object.keys(gp).length>0; const order0=[]; const by={}; w.checklist.forEach((c,i)=>{ const k=c.mod||"_"; if(!by[k]){ by[k]=[]; order0.push(k); } by[k].push([c,i]); });
@@ -1602,7 +1606,7 @@ function woDetail(id){
   <h3 style="margin-top:14px">Spare parts used</h3><div id="pl">${partsHtml()}</div>
   ${!canWork?"":!compatible.length?`<p class="small muted w" style="margin-top:6px">No spare parts are linked to ${esc(m.name)} yet, so there's nothing to pick here. Link parts to this machine in Machine status → ${esc(m.name)} → Asset details → Parts${can("stock")||can("assetEdit")?"":" (ask a planner or store keeper)"}.</p>`:`<div class="small muted w" style="margin-top:6px">Showing the ${compatible.length} part${compatible.length>1?"s":""} linked to ${esc(m.name)}</div><div class="row w" style="margin-top:4px;flex-wrap:wrap"><select name="part" style="flex:1 1 100%;min-width:0;max-width:100%">${compatible.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} (${qtyAt(p,ms)} at ${esc(ms)}, ${totalQty(p)} all sites)</option>`).join("")}</select><input type="number" name="pq" value="1" min="1" style="width:70px"><label class="row small" title="The part taken off the machine is kept for repair or write-off"><input type="checkbox" name="rf"> Old part kept as faulty</label><button class="btn sm" id="addP">Add part</button></div>
   <p class="muted small w">Parts are deducted from ${esc(ms)} stock when the work order is completed. Old parts marked “kept as faulty” go to ${esc(ms)} faulty stock, pending repair or write-off.</p>`}
-  <h3 style="margin-top:14px">Sign-off ${canWork&&w.status!=="Completed"?`<span class="small muted">required to complete the work order</span>`:""}</h3>
+  <h3 style="margin-top:14px">Sign-off ${canWork&&w.status!=="Completed"?`<span class="small muted">required before <b>Complete work</b> can be pressed</span>`:""}</h3>
   ${(()=>{ const so=w.signoff; const edit=canWork&&w.status!=="Completed";
     const ro=so?`<div class="signro"><div><span class="muted small">Name</span><br><b>${esc(so.name)}</b></div><div><span class="muted small">Date</span><br><b>${fmtD(so.date)}</b></div><div class="sigimg">${so.sig?`<img src="/api/blob/${esc(so.sig)}" alt="Signature of ${esc(so.name)}">`:""}</div><div class="small muted" style="flex-basis:100%">Signed in NVAMP by ${esc(nameOf(so.by))} · ${fmtD(String(so.at).slice(0,10))} ${new Date(so.at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}</div></div>`:"";
     if(!edit) return so?ro:`<p class="small muted">${w.status==="Completed"?"No sign-off recorded (completed before sign-off was added).":"Not signed yet."}</p>`;
@@ -1611,7 +1615,7 @@ function woDetail(id){
       ${so&&so.sig?`<div class="sigimg" id="sigOld"><img src="/api/blob/${esc(so.sig)}" alt="Current signature"></div>`:""}
       <div class="sigwrap" ${so&&so.sig?"hidden":""}><canvas id="sigPad" aria-label="Signature pad"></canvas><span class="sigline">Sign above the line</span></div>
       <div class="row" style="gap:6px;margin-top:6px"><button type="button" class="btn sm" id="sigClr">${so&&so.sig?"Re-sign":"Clear"}</button></div></div>`; })()}
-  <div class="actions"><button class="btn" data-close>Close</button>${canWork&&w.status!=="In progress"?`<button class="btn primary w" id="startW">▶ Start work</button>`:""}${canWork||canAsg?`<button class="btn ${canWork&&w.status!=="In progress"?"":"primary "}w" id="sv">Save</button>`:""}</div>`,md=>{
+  <div class="actions woacts"><button class="btn" data-close>Close</button><span class="sp"></span>${canWork||canAsg?`<button class="btn w" id="sv" title="Save changes without changing the status">Save</button>`:""}${canWork&&w.status!=="In progress"?`<button class="btn primary w" id="startW">▶ Start work</button>`:""}${canWork&&w.status==="In progress"?`<button class="btn hold w" id="holdW">⏸ On hold</button><button class="btn go w" id="doneW" disabled title="Sign off first">✓ Complete work</button>`:""}</div>`,md=>{
     { /* work order photos: uploaded and saved one by one, independent of the Save button */
       let wPh=(w.photos||[]).slice(); const ref=db.doc("workorders/"+id);
       const drawPh=()=>{ md.querySelector("#wph").innerHTML=woPhotosHtml(wPh,canWork); const n=md.querySelector("#wphN"); if(n) n.textContent=wPh.length?wPh.length+" photo"+(wPh.length>1?"s":""):""; bindPh(); };
@@ -1625,20 +1629,21 @@ function woDetail(id){
           const cur=await ref.get(); const list=((cur.exists&&cur.data().photos)||[]).concat([{file:r.id,caption:(fl.name||"Photo").replace(/\.[^.]+$/,""),at:new Date().toISOString(),by:ME}]);
           if(await save([withMeta(()=>ref.update({photos:list}),{op:"update",path:"workorders/"+id,fields:{photos:{from:String(list.length-1),to:String(list.length)}}})],files.length>1?`Photo ${k} of ${files.length} added to ${w.id}`:`Photo added to ${w.id}`)){ wPh=list; ok++; drawPh(); } }
         lab.textContent=L0; if(files.length>1) toast(`${ok} of ${files.length} photos added to ${w.id}`); }; }
-    { const sw=md.querySelector("#startW"); if(sw) sw.onclick=busy(sw,async()=>{ if(!canWorkWO(w)){ toast("Only the assigned technician or an engineer can start this work order"); return; }
-      const upd={status:"In progress",lastStartedAt:new Date().toISOString(),lastStartedBy:ME}; if(!w.startedAt){ upd.startedAt=upd.lastStartedAt; upd.startedBy=ME; }
-      const mo=woMachineOps(w,"In progress");
-      if(await save([updDoc("workorders/"+id,upd),...mo.ops],w.id+" started · in progress"+mo.msg)){ closeModal(); setTimeout(()=>woDetail(id),300); } }); } md.querySelectorAll("[data-tklink]").forEach(a=>a.onclick=e=>{ e.preventDefault(); ticketDetail(a.dataset.tklink); });
+    md.querySelectorAll("[data-tklink]").forEach(a=>a.onclick=e=>{ e.preventDefault(); ticketDetail(a.dataset.tklink); });
     if(!canWork&&!canAsg) return;
     const pad=md.querySelector("#sigPad"); let inked=false;
+    const signedOff=()=>{ if(!md.querySelector("[name=soName]")) return false; const so=w.signoff; return !!(val(md,"soName")&&val(md,"soDate")&&(inked||(so&&so.sig&&md.querySelector("#sigOld")))); };
+    const soSync=()=>{ const d=md.querySelector("#doneW"); if(!d) return; const ok=signedOff(); d.disabled=!ok; d.title=ok?"Complete the work order":"Sign off first: name, date and signature"; };
+    md.querySelectorAll("[name=soName],[name=soDate]").forEach(x=>x.oninput=soSync);
     if(pad){ const wrap=pad.parentElement; const ctx=pad.getContext("2d"); let drawing=false, last=null;
-      const fit=()=>{ const r=wrap.getBoundingClientRect(); if(!r.width) return; const dpr=window.devicePixelRatio||1; pad.width=r.width*dpr; pad.height=150*dpr; ctx.setTransform(dpr,0,0,dpr,0,0); ctx.lineWidth=2.2; ctx.lineCap="round"; ctx.lineJoin="round"; ctx.strokeStyle="#111"; ctx.fillStyle="#111"; inked=false; };
+      const fit=()=>{ const r=wrap.getBoundingClientRect(); if(!r.width) return; const dpr=window.devicePixelRatio||1; pad.width=r.width*dpr; pad.height=150*dpr; ctx.setTransform(dpr,0,0,dpr,0,0); ctx.lineWidth=2.2; ctx.lineCap="round"; ctx.lineJoin="round"; ctx.strokeStyle="#111"; ctx.fillStyle="#111"; inked=false; soSync(); };
       const pt=e=>{ const r=pad.getBoundingClientRect(); return [e.clientX-r.left,e.clientY-r.top]; };
-      pad.addEventListener("pointerdown",e=>{ if(pad.width<10) fit(); drawing=true; last=pt(e); try{ pad.setPointerCapture(e.pointerId); }catch(_){} ctx.beginPath(); ctx.arc(last[0],last[1],1.1,0,7); ctx.fill(); inked=true; e.preventDefault(); });
+      pad.addEventListener("pointerdown",e=>{ if(pad.width<10) fit(); drawing=true; last=pt(e); try{ pad.setPointerCapture(e.pointerId); }catch(_){} ctx.beginPath(); ctx.arc(last[0],last[1],1.1,0,7); ctx.fill(); inked=true; soSync(); e.preventDefault(); });
       pad.addEventListener("pointermove",e=>{ if(!drawing) return; const p=pt(e); ctx.beginPath(); ctx.moveTo(last[0],last[1]); ctx.lineTo(p[0],p[1]); ctx.stroke(); last=p; e.preventDefault(); });
       const end=()=>{ drawing=false; }; pad.addEventListener("pointerup",end); pad.addEventListener("pointercancel",end);
       requestAnimationFrame(fit);
-      md.querySelector("#sigClr").onclick=ev=>{ const old=md.querySelector("#sigOld"); if(old){ old.remove(); wrap.hidden=false; ev.target.textContent="Clear"; requestAnimationFrame(fit); return; } fit(); }; }
+      md.querySelector("#sigClr").onclick=ev=>{ const old=md.querySelector("#sigOld"); if(old){ old.remove(); wrap.hidden=false; ev.target.textContent="Clear"; requestAnimationFrame(fit); soSync(); return; } fit(); }; }
+    soSync();
     const readSignoff=async required=>{ if(!md.querySelector("[name=soName]")) return null; const so=w.signoff; const name=val(md,"soName"), date=val(md,"soDate");
       const hasSig=inked||!!(so&&so.sig&&md.querySelector("#sigOld"));
       if(required&&(!name||!date||!hasSig)){ toast("Sign-off: add "+[!name&&"your name",!hasSig&&"a signature",!date&&"the date"].filter(Boolean).join(", ")+" before completing"); md.querySelector(".signbox").scrollIntoView({behavior:"smooth",block:"center"}); return false; }
@@ -1647,8 +1652,6 @@ function woDetail(id){
         return {name,date,sig:r.id,by:ME,at:new Date().toISOString()}; }
       if(so&&hasSig&&name&&date&&(so.name!==name||so.date!==date)) return {...so,name,date};
       return null; };
-    const st=md.querySelector('[name="status"]'), dt=md.querySelector("#dtWrap");
-    const showDt=()=>{ dt.style.display = st.value==="Completed" ? "" : "none"; }; st.onchange=showDt; showDt();
     const ck=(w.checklist||[]).map(c=>({...c}));
     const gateKeys=GEN_SECTIONS.map(g=>g[0]).filter(k=>ck.some(x=>x.mod===k));
     const secDone=k=>ck.filter(x=>x.mod===k).every(x=>x.done);
@@ -1690,17 +1693,18 @@ function woDetail(id){
     const bindRm=()=>md.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{ draft.splice(+b.dataset.rm,1); md.querySelector("#pl").innerHTML=partsHtml(); bindRm(); });
     bindRm();
     if(md.querySelector("#addP")) md.querySelector("#addP").onclick=()=>{ const pid=val(md,"part"); if(!pid) return; const q=Math.max(1,parseInt(val(md,"pq"))||1); const rf=md.querySelector('[name="rf"]').checked; const ex=draft.find(x=>x.partId===pid); if(ex){ ex.qty+=q; if(rf) ex.retFaulty=true; } else draft.push(rf?{partId:pid,qty:q,retFaulty:true}:{partId:pid,qty:q}); md.querySelector("#pl").innerHTML=partsHtml(); bindRm(); };
-    const b=md.querySelector("#sv");
-    b.onclick=busy(b,async()=>{
-      const ns=st.value;
+    const doSave=async ns=>{
       const upd=canWork?{notes:val(md,"notes"),partsUsed:draft,status:ns}:{}; if(canAsg){ Object.assign(upd,readAssignee(val(md,"assignee")),{priority:val(md,"priority"),due:val(md,"due")||w.due}); }
       if(!canWork){ if(await save([updDoc("workorders/"+id,upd)],w.id+" updated")) closeModal(); return; }
       if(ns==="Completed"&&w.status!=="In progress"){ toast("Start the work first (Start work), then complete it with your sign-off"); return; }
+      if(ns==="On hold"&&w.status!=="In progress"){ toast("Only work in progress can be put on hold"); return; }
+      if(ns==="Completed"&&!signedOff()){ toast("Sign off first: name, date and signature"); soSync(); return; }
       if(ns==="In progress"&&w.status!=="In progress"){ upd.lastStartedAt=new Date().toISOString(); upd.lastStartedBy=ME; if(!w.startedAt){ upd.startedAt=upd.lastStartedAt; upd.startedBy=ME; } }
       if(ck.length){ upd.checklist=ck; if(ns==="Completed"&&ck.some(x=>!x.done)){ const na=["_safety","_loto","_return"].filter(k=>ck.some(x=>x.mod===k&&!x.done)); const left=ck.filter(x=>!x.done&&!isAck(x.mod)).length; toast(left?`Finish all tasks before completing (${left} left)`:na.length?`${na.map(k=>k==="_safety"?"Safety precautions":k==="_loto"?"LOTO":"LOTO removal / return to service").join(", ")} not confirmed yet`:`Finish all tasks before completing (${ck.filter(x=>!x.done).length} left)`); return; } }
       { const so=await readSignoff(ns==="Completed"); if(so===false) return; if(so) upd.signoff=so; }
       if(ns!=="Completed"){ const mo=ns==="In progress"&&w.status!=="In progress"?woMachineOps(w,"In progress"):ns==="On hold"&&w.status==="In progress"?woMachineOps(w,"On hold"):{ops:[],msg:""};
-        if(await save([updDoc("workorders/"+id,upd),...mo.ops],w.id+" saved"+(upd.signoff?" · signed by "+upd.signoff.name:"")+mo.msg)) closeModal(); return; }
+        const verb=ns===w.status?"saved":ns==="In progress"?(w.status==="On hold"?"resumed · in progress":"started · in progress"):ns==="On hold"?"put on hold":"saved";
+        if(await save([updDoc("workorders/"+id,upd),...mo.ops],w.id+" "+verb+(upd.signoff?" · signed by "+upd.signoff.name:"")+mo.msg)){ closeModal(); if(ns==="In progress"&&w.status!=="In progress") setTimeout(()=>woDetail(id),300); } return; }
       const short=draft.filter(x=>P(x.partId)&&qtyAt(P(x.partId),ms)<x.qty); if(short.length){ toast(`Not enough at ${ms}: `+short.map(x=>{ const p=P(x.partId); return `${p.name} (${qtyAt(p,ms)} here, ${totalQty(p)-qtyAt(p,ms)} at other sites)`; }).join(", ")); return; }
       Object.assign(upd,{completed:iso(today),completedAt:new Date().toISOString(),completedBy:ME,downtimeMin:Math.max(0,parseInt(val(md,"downtime"))||0)});
       const ops=[updDoc("workorders/"+id,upd)];
@@ -1712,7 +1716,9 @@ function woDetail(id){
       const lowAfter=draft.map(x=>P(x.partId)).filter(p=>p&&qtyAt(p,ms)-(draft.find(d=>d.partId===p.id).qty)<=((stockOf(p)[ms]||{}).min||0));
       const mo=woMachineOps(w,"Completed"); ops.push(...mo.ops);
       if(await save(ops,w.id+" completed"+mo.msg+(lowAfter.length?" · "+lowAfter.length+" part(s) now at/below min":"")+(pl?" · PM schedule updated":"")+(draft.some(x=>x.retFaulty)?" · old parts held as faulty":""))) closeModal();
-    });
+    };
+    const bind=(sel,fn)=>{ const x=md.querySelector(sel); if(x) x.onclick=busy(x,fn); };
+    bind("#sv",()=>doSave(w.status)); bind("#startW",()=>doSave("In progress")); bind("#holdW",()=>doSave("On hold")); bind("#doneW",()=>doSave("Completed"));
   });
 }
 
