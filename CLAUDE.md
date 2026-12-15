@@ -5,6 +5,9 @@ it to Substrait:
 
 - `frontend/index.html` is GENERATED — edit `../app/index.html`, then run
   `node tools/build-frontend.mjs`. Never hand-edit `frontend/index.html`.
+- `frontend/ticket.html` is a hand-written phone page for raising tickets (served at `/ticket`).
+  It is NOT generated: keep its ticket records, roles and wording in step with the full
+  app's "Raise a ticket" (`raiseTicket` in `../app/index.html`) when either changes.
 - `frontend/nvamp-runtime.js` provides `window.claude.use("db"|"user"|"assets"|"downloads")`
   on top of `/api`, so the page runs unchanged. Keep its semantics matching the claude.ai db:
   `set` replaces, `update` deep-merges and requires the doc, arrays replace.

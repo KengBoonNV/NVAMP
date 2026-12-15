@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#c8102e">
+<title>NVAMP · Raise a ticket</title>
+<!-- Phone page for raising machine tickets. Substrait-only (not generated from ../app/index.html).
+     Signed in through the same Google SSO as the full app; uses the same /api through
+     nvamp-runtime.js and writes tickets in exactly the shape the full app's "Raise a ticket" does. -->
+<script src="/nvamp-runtime.js"></script>
+<style>
+  :root { --bg:#f4f5f7; --fg:#1b1f24; --muted:#5b6470; --card:#fff; --border:#d9dee5; --accent:#c8102e; --accent-fg:#fff;
+          --good:#1a7f37; --warn:#b26b00; --crit:#c8102e; --info:#2563eb; --chip:#eef0f3; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#121417; --fg:#e8eaed; --muted:#9aa3ad; --card:#1c2025; --border:#2e343b; --chip:#262b31;
+          --good:#3fb950; --warn:#e3a33b; --crit:#ff5a6e; --info:#6ea8fe; } }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; -webkit-text-size-adjust:100%; }
+  header { position:sticky; top:0; z-index:5; background:var(--accent); color:var(--accent-fg); padding:calc(10px + env(safe-area-inset-top)) 14px 0; }
+  header .top { display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  header .who { font-size:12px; opacity:.9; text-align:right; }
+  header a { color:inherit; }
+  nav { display:flex; gap:4px; margin-top:8px; }
+  nav button { flex:1; background:transparent; color:inherit; border:0; border-bottom:3px solid transparent; padding:10px 4px; font:inherit; font-weight:600; opacity:.8; }
+  nav button.on { border-bottom-color:#fff; opacity:1; }
+  main { max-width:640px; margin:0 auto; padding:14px 14px calc(110px + env(safe-area-inset-bottom)); }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:12px; }
+  .lbl { font-weight:600; margin:0 0 6px; display:block; }
+  .hint { color:var(--muted); font-size:13px; font-weight:400; }
+  input[type=text], input[type=search], select, textarea { width:100%; font:inherit; font-size:16px; color:var(--fg); background:var(--card); border:1px solid var(--border); border-radius:10px; padding:11px 12px; }
+  textarea { min-height:110px; resize:vertical; }
+  input:focus, select:focus, textarea:focus { outline:2px solid var(--info); outline-offset:0; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .list { margin-top:8px; border:1px solid var(--border); border-radius:10px; overflow:hidden; max-height:46vh; overflow-y:auto; }
+  .list button { display:block; width:100%; text-align:left; background:var(--card); color:var(--fg); border:0; border-bottom:1px solid var(--border); padding:12px; font:inherit; }
+  .list button:last-child { border-bottom:0; }
+  .list button:active { background:var(--chip); }
+  .list .sub { display:block; color:var(--muted); font-size:13px; }
+  .list .grp { padding:6px 12px; font-size:12px; font-weight:700; color:var(--muted); background:var(--chip); text-transform:uppercase; letter-spacing:.03em; }
+  .picked { display:flex; gap:10px; align-items:center; padding:12px; border:2px solid var(--info); border-radius:10px; }
+  .picked .t { flex:1; min-width:0; }
+  .picked .t b { display:block; overflow:hidden; text-overflow:ellipsis; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; font:inherit; font-weight:600; border-radius:10px; padding:11px 14px; border:1px solid var(--border); background:var(--card); color:var(--fg); text-decoration:none; }
+  .btn.sm { padding:7px 10px; font-size:14px; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+  .btn.on { background:var(--info); border-color:var(--info); color:#fff; }
+  .btn:disabled { opacity:.5; }
+  .states label { display:flex; gap:12px; align-items:flex-start; border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:8px; }
+  .states label.on { border:2px solid var(--info); padding:11px; }
+  .states input { margin-top:4px; width:20px; height:20px; flex:none; }
+  .ic { display:inline-flex; width:24px; height:24px; border-radius:50%; align-items:center; justify-content:center; font-size:13px; font-weight:700; color:#fff; flex:none; }
+  .ic.Running { background:var(--good); } .ic.Degraded { background:var(--warn); } .ic.Down { background:var(--crit); }
+  .photos { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px; }
+  .photos .ph { position:relative; aspect-ratio:1; border-radius:8px; overflow:hidden; background:var(--chip); }
+  .photos img { width:100%; height:100%; object-fit:cover; display:block; }
+  .photos .x { position:absolute; top:4px; right:4px; width:28px; height:28px; border-radius:50%; border:0; background:rgba(0,0,0,.6); color:#fff; font-size:15px; }
+  .phbtns { display:flex; gap:8px; margin-top:8px; }
+  .phbtns label { flex:1; }
+  .phbtns input { display:none; }
+  .banner { border-radius:10px; padding:12px; background:color-mix(in srgb,var(--warn) 14%,var(--card)); border:1px solid color-mix(in srgb,var(--warn) 45%,var(--border)); }
+  .banner .tk { margin-top:10px; padding-top:10px; border-top:1px solid color-mix(in srgb,var(--warn) 35%,var(--border)); }
+  .duty { font-size:14px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:1px; }
+  .submitbar { position:fixed; left:0; right:0; bottom:0; z-index:5; background:var(--card); border-top:1px solid var(--border); padding:10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .submitbar .btn { width:100%; max-width:612px; display:flex; margin:0 auto; font-size:17px; padding:14px; }
+  .pill { display:inline-block; font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--chip); }
+  .pill.new { background:color-mix(in srgb,var(--crit) 16%,var(--card)); color:var(--crit); }
+  .pill.work { background:color-mix(in srgb,var(--warn) 18%,var(--card)); color:var(--warn); }
+  .pill.fixed, .pill.closed { background:color-mix(in srgb,var(--good) 16%,var(--card)); color:var(--good); }
+  .tkcard h3 { font-size:16px; margin:4px 0; }
+  .meta { color:var(--muted); font-size:13px; }
+  .center { text-align:center; }
+  .big { font-size:22px; font-weight:700; margin:6px 0; }
+  .toast { position:fixed; left:50%; bottom:calc(90px + env(safe-area-inset-bottom)); transform:translateX(-50%) translateY(20px); background:#1b1f24; color:#fff; padding:10px 14px; border-radius:10px; font-size:14px; max-width:92vw; opacity:0; pointer-events:none; transition:.2s; z-index:20; }
+  .toast.show { opacity:1; transform:translateX(-50%); }
+  .err { color:var(--crit); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>NVAMP · Tickets</h1><div class="who" id="who"></div></div>
+  <nav><button id="tabRaise" class="on">Raise a ticket</button><button id="tabMine">My tickets</button></nav>
+</header>
+<main id="main"><div class="card center">Loading…</div></main>
+<div class="submitbar" id="bar" hidden><button class="btn primary" id="go">Raise ticket</button></div>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+/* ---------- shared rules, kept the same as the full app (app/index.html) ---------- */
+const TK_STATE=[["Running","Running normally","Still running, but something isn't right"],["Degraded","Running with issues","Slow, stopping now and then, or partly working"],["Down","Down / stopped","Not running at all"]];
+const ICON={Running:"✓",Degraded:"!",Down:"✕"};
+const TICKET_ROLES=["operations","planner","technician","approver","storekeeper"];  // PERM.ticket, plus admin
+const DUTY_HRS=14;
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const genId=p=>{ const d=new Date(); return p+"-"+String(d.getFullYear()).slice(2)+String(d.getMonth()+1).padStart(2,"0")+String(d.getDate()).padStart(2,"0")+"-"+Math.random().toString(36).slice(2,6).toUpperCase(); };
+const shortV=v=>{ if(v===undefined||v===null) return null; const s=typeof v==="string"?v:JSON.stringify(v); return s.length>300?s.slice(0,300)+"…":s; };
+const ago=t=>{ const m=Math.round((Date.now()-new Date(t))/6e4); return m<1?"just now":m<60?m+" min ago":m<1440?Math.round(m/60)+" h ago":Math.round(m/1440)+" d ago"; };
+
+const S={ db:null, user:null, assets:null, ME:null, myName:"", owner:false, canWrite:false,
+  settings:null, machines:[], tickets:[], members:[], wos:{}, names:{},
+  tab:"raise", site:"", mid:"", mod:"", st:"", addTo:null, photos:[], uploading:0, done:null, open:{} };
+try{ S.site=localStorage.getItem("nvamp-m-site")||""; }catch(e){}
+const P=new URLSearchParams(location.search); const PRE_M=P.get("m")||P.get("machine")||"";
+if(P.get("tab")==="mine") S.tab="mine";
+
+const $=s=>document.querySelector(s);
+function toast(msg){ const t=$("#toast"); t.textContent=msg; t.classList.add("show"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("show"),3000); }
+const defCountry=()=>(S.settings&&S.settings.defaultCountry)||"SG";
+const countryOfSite=s=>((S.settings&&S.settings.siteCountry)||{})[s]||defCountry();
+const mCountry=m=>m.country||countryOfSite(m.site);
+const person=uid=>((S.settings&&S.settings.people)||{})[uid]||null;
+const roles=()=>S.owner?["admin"]:((person(S.ME)||{}).roles||[]);
+const myCountries=()=>{ const p=person(S.ME); return p&&p.countries&&p.countries.length?p.countries:[defCountry()]; };
+function canTicket(c){ if(!S.canWrite||!S.ME) return false; const R=roles(); if(R.includes("admin")) return true; if(!TICKET_ROLES.some(r=>R.includes(r))) return false; return !c||myCountries().includes(c); }
+const nameOf=(uid,fb)=>S.names[uid]||((person(uid)||{}).name)||fb||"Someone";
+const M=id=>S.machines.find(m=>m.id===id);
+const isLive=m=>!!m&&m.status!=="Decommissioned";
+const siteType=s=>((S.settings&&S.settings.siteTypes)||{})[s]||"hub";
+function flatComps(m){ const out=[]; const walk=(arr,depth,parent)=>(arr||[]).forEach(c=>{ const code=c.code||c.name; out.push({code,name:c.name,depth,parent}); walk(c.children,depth+1,code); }); walk(m&&m.components,0,null); return out; }
+function compLabel(m,code){ const f=flatComps(m); const c=f.find(x=>x.code===code); if(!c) return code; const p=c.parent&&f.find(x=>x.code===c.parent); const me=c.code!==c.name?c.code+" "+c.name:c.name; return p?p.name+" › "+me:me; }
+function modSearch(m,q){ const f=flatComps(m); const by=Object.fromEntries(f.map(c=>[c.code,c])); const al={}; Object.entries((m&&m.codeAliases)||{}).forEach(([o,n])=>{ if(by[n]) (al[n]=al[n]||[]).push(String(o).toLowerCase()); });
+  const rows=f.map((c,i)=>({c,p:c.parent?by[c.parent]:null,i,al:al[c.code]||[]}));
+  q=String(q||"").trim().toLowerCase(); if(!q) return rows;
+  const num=/^\d+$/.test(q)?String(+q):null, toks=q.split(/\s+/);
+  const sc=r=>{ const code=String(r.c.code).toLowerCase(), name=String(r.c.name||"").toLowerCase(), hay=code+" "+name+" "+(r.p?String(r.p.code).toLowerCase()+" "+String(r.p.name).toLowerCase():"");
+    if(code===q) return 100; if(r.al.includes(q)) return 95; if(num&&(code.replace(/^[^\d]+/,"")===num||new RegExp("(^|\\D)0*"+num+"$").test(name))) return 90;
+    if(code.startsWith(q)) return 80; if(name.startsWith(q)) return 65; if(code.includes(q)||name.includes(q)) return 50; if(toks.every(t=>(hay+" "+r.al.join(" ")).includes(t))) return 40; if(r.al.some(x=>x.startsWith(q))) return 35; return 0; };
+  return rows.map(r=>Object.assign(r,{s:sc(r)})).filter(r=>r.s>0).sort((a,b)=>b.s-a.s||a.i-b.i); }
+function dutyAt(site){ return S.members.filter(x=>{ const d=x.duty; return d&&d.site===site&&d.since&&Date.now()-new Date(d.since)<=DUTY_HRS*36e5; }).map(x=>x.id); }
+const tkMachine=t=>t.woMachine||t.machineId;
+function tkStatus(t){
+  if(t.status==="New") return {k:"new",label:(t.reopened||[]).length?"Reopened · waiting for review":"Waiting for review"};
+  if(t.status==="Rejected") return {k:"rejected",label:"Not a machine fault"};
+  if(t.status==="Closed") return {k:"closed",label:"Closed"};
+  const w=t.woId?S.wos[t.woId]:null; const s=w?w.status:"Open";
+  if(s==="Completed") return {k:"fixed",label:"Fixed · please confirm"};
+  if(s==="In progress") return {k:"work",label:"Being fixed"};
+  if(s==="On hold") return {k:"work",label:"On hold"};
+  return {k:"work",label:"Work order open"}; }
+const tkTitle=t=>{ const s=String(t.desc||"").split(/\r?\n/)[0].trim(); return s?(s.length>70?s.slice(0,70)+"…":s):"Machine problem"; };
+
+/* ---------- saving: same records and Activity log entries as the full app ---------- */
+let auditOk=false;
+async function logAudit(summary,changes,result){ try{ if(!auditOk){ const r=S.db.doc("audit/"+S.ME); const sn=await r.get(); if(!sn.exists) await r.set({since:new Date().toISOString()}); auditOk=true; }
+  await S.db.collection("audit/"+S.ME+"/entries").add(JSON.parse(JSON.stringify({t:new Date().toISOString(),by:S.ME,summary:summary||"",result:result||"ok",page:"tickets (phone)",changes}))); }catch(e){ console.warn("NVAMP: activity log write failed",e); } }
+const fieldsOf=(before,data)=>{ const f={}; Object.keys(data).forEach(k=>{ if(JSON.stringify((before||{})[k])!==JSON.stringify(data[k])) f[k]={from:shortV((before||{})[k]),to:shortV(data[k])}; }); return f; };
+async function write(path,data,how,msg){ const before=(S.tickets.find(t=>"tickets/"+t.id===path)||null);
+  try{ const ref=S.db.doc(path); if(how==="set") await ref.set(JSON.parse(JSON.stringify(data))); else await ref.update(JSON.parse(JSON.stringify(data)));
+    logAudit(msg,[{op:how==="set"?"create":"update",path,fields:fieldsOf(before,data)}],"ok"); return true; }
+  catch(e){ const c=e&&e.code; toast(c==="invalid_argument"?"Not saved. You may not have permission for this.":c==="revoked"?"You've been signed out. Reload the page to sign in again.":"Couldn't save ("+(c||"error")+"). Check your connection and try again."); return false; } }
+
+/* ---------- photos: shrink to 1600 px JPEG on the phone before uploading ---------- */
+async function shrink(file,max=1600){ try{ if(!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type||"")) return file; const bm=await createImageBitmap(file); const k=Math.min(1,max/Math.max(bm.width,bm.height));
+  if(k===1&&file.size<1.5e6&&/jpeg|png|webp/i.test(file.type)) return file; const c=document.createElement("canvas"); c.width=Math.round(bm.width*k); c.height=Math.round(bm.height*k); c.getContext("2d").drawImage(bm,0,0,c.width,c.height);
+  const b=await new Promise(r=>c.toBlob(r,"image/jpeg",0.85)); return b?new File([b],(file.name||"photo").replace(/\.[^.]+$/,"")+".jpg",{type:"image/jpeg"}):file; }catch(e){ return file; } }
+async function addPhotos(files){ const fs=[...files].slice(0,6-S.photos.length); if(!fs.length){ if(files.length) toast("Up to 6 photos"); return; }
+  S.uploading+=fs.length; render();
+  for(const f of fs){ try{ const r=await S.assets.upload(await shrink(f)); if(r&&r.id) S.photos.push(r.id); }
+    catch(e){ const c=e&&e.code; toast(c==="too_large"?"Photo is over 20 MB":c==="unsupported_type"?"Use a JPG, PNG or WebP photo":"Photo upload failed ("+(c||"error")+")"); }
+    finally{ S.uploading--; render(); } } }
+
+/* ---------- screens ---------- */
+function machinesForMe(){ return S.machines.filter(m=>isLive(m)&&siteType(m.site)!=="inactive"&&canTicket(mCountry(m))).sort((a,b)=>String(a.name).localeCompare(String(b.name))); }
+function render(){ keep();
+  $("#tabRaise").classList.toggle("on",S.tab==="raise"); $("#tabMine").classList.toggle("on",S.tab==="mine");
+  const mine=S.tickets.filter(t=>t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME));
+  const act=mine.filter(t=>["new","work","fixed"].includes(tkStatus(t).k)).length;
+  $("#tabMine").textContent="My tickets"+(act?" ("+act+")":"");
+  if(S.tab==="mine") return renderMine(mine);
+  if(S.done) return renderDone();
+  renderRaise(); }
+
+function renderRaise(){ const main=$("#main"), bar=$("#bar");
+  if(!canTicket()){ bar.hidden=true; main.innerHTML=`<div class="card">${!S.canWrite?"Your account is read-only, so you can't raise tickets here.":roles().length?"Your role can't raise tickets. Ask an Admin to add the Operations team lead role (or another role that raises tickets) in Team &amp; settings.":"You don't have a role in NVAMP yet. Ask an Admin to add you in Team &amp; settings → People &amp; roles."}</div>`; return; }
+  const list=machinesForMe(); const m=M(S.mid);
+  if(!list.length&&!m){ bar.hidden=true; main.innerHTML=`<div class="card">No machines are set up for your countries yet.</div>`; return; }
+  const sites=[...new Set(list.map(x=>x.site||"Other"))].sort();
+  let h="";
+  /* 1. machine */
+  h+=`<div class="card"><span class="lbl">Machine</span>`;
+  if(m){ h+=`<div class="picked"><div class="t"><b>${esc(m.name)}</b><span class="meta">${esc(m.id)}${m.site?" · "+esc(m.site):""}</span></div><button class="btn sm" id="chg">Change</button></div>`; }
+  else { h+=`<div class="row"><select id="site" aria-label="Site" style="flex:0 0 38%"><option value="">All sites</option>${sites.map(s=>`<option ${s===S.site?"selected":""}>${esc(s)}</option>`).join("")}</select>
+      <input type="search" id="mq" placeholder="Search name or ID" autocomplete="off" enterkeyhint="search" value="${esc(S.mq||"")}"></div><div class="list" id="ml"></div>`; }
+  h+=`</div>`;
+  if(m){
+    const comps=flatComps(m);
+    if(comps.length) h+=`<div class="card"><span class="lbl">Which part of the machine <span class="hint">optional. Type the module number or name, e.g. SC12 or "spacer". Leave blank if not sure.</span></span>
+      ${S.mod?`<div class="picked"><div class="t"><b>${esc(S.mod)}</b><span class="meta">${esc(compLabel(m,S.mod))}</span></div><button class="btn sm" id="modx">Clear</button></div>`
+        :`<input type="search" id="modq" placeholder="Search modules…" autocomplete="off"><div class="list" id="modl" hidden></div>`}</div>`;
+    const open=S.tickets.filter(t=>tkMachine(t)===m.id&&["new","work"].includes(tkStatus(t).k));
+    if(open.length) h+=`<div class="card banner"><b>This machine already has ${open.length===1?"an open ticket":open.length+" open tickets"}.</b> If it's the same problem, add your report to it instead of raising a new one.
+      ${open.map(t=>`<div class="tk"><b>${esc(t.id)}</b> · ${esc(tkTitle(t))}<div class="meta">${esc(t.raisedName||nameOf(t.raisedBy))}, ${ago(t.at)} · ${esc(tkStatus(t).label)}</div>
+        <button class="btn sm ${S.addTo===t.id?"on":""}" data-addto="${esc(t.id)}" style="margin-top:6px">${S.addTo===t.id?"✓ Adding to this ticket":"Same problem: add to it"}</button></div>`).join("")}</div>`;
+    h+=`<div class="card"><span class="lbl">Is the machine running?</span><div class="states">${TK_STATE.map(([k,l,d])=>`<label class="${S.st===k?"on":""}"><input type="radio" name="st" value="${k}" ${S.st===k?"checked":""}><span class="ic ${k}">${ICON[k]}</span><span><b>${esc(l)}</b><br><span class="hint">${esc(d)}</span></span></label>`).join("")}</div></div>
+    <div class="card"><label class="lbl" for="desc">What's wrong?</label><textarea id="desc" placeholder="Describe what you see, hear or what the screen shows. e.g. Parcels jam at the induction belt every few minutes since 10am">${esc(S.desc||"")}</textarea></div>
+    <div class="card"><label class="lbl" for="err">Error code or alarm on screen <span class="hint">if any</span></label><input type="text" id="err" placeholder="e.g. E-104" value="${esc(S.err||"")}">
+      <label class="lbl" for="con" style="margin-top:12px">How to reach you <span class="hint">optional</span></label><input type="text" id="con" placeholder="e.g. radio ch 3, ext 221" value="${esc(S.con||"")}"></div>
+    <div class="card"><span class="lbl">Photos <span class="hint">optional, up to 6</span></span>
+      ${S.photos.length?`<div class="photos">${S.photos.map((p,i)=>`<div class="ph"><img src="/api/blob/${esc(p)}" alt="Photo ${i+1}"><button class="x" data-rmp="${i}" aria-label="Remove photo">✕</button></div>`).join("")}</div>`:""}
+      ${S.uploading?`<p class="meta">Uploading ${S.uploading} photo${S.uploading>1?"s":""}…</p>`:""}
+      ${S.photos.length<6?`<div class="phbtns"><label class="btn">📷 Take photo<input type="file" accept="image/*" capture="environment" id="cam"></label><label class="btn">🖼 Choose<input type="file" accept="image/*" multiple id="pick"></label></div>`:""}</div>`;
+    const od=m.site?dutyAt(m.site):[];
+    h+=`<div class="card duty">${od.length?`<span class="dot" style="background:var(--good)"></span>On duty at ${esc(m.site)}: <b>${od.map(u=>esc(nameOf(u))).join(", ")}</b>. They see new tickets as soon as you raise them.`
+      :`<span class="dot" style="background:var(--warn)"></span>Nobody has marked themselves on duty at ${esc(m.site||"this site")} right now. Your ticket goes to the maintenance team's queue. For an urgent breakdown, also call maintenance.`}</div>`;
+  }
+  main.innerHTML=h;
+  bar.hidden=!m; $("#go").textContent=S.addTo?"Add my report to "+S.addTo:"Raise ticket"; $("#go").disabled=!!S.uploading;
+  /* wiring */
+  if(!m){ const mq=$("#mq"), ml=$("#ml"), ss=$("#site");
+    const draw=()=>{ const q=mq.value.trim().toLowerCase(); let rows=list.filter(x=>!S.site||(x.site||"Other")===S.site);
+      if(q) rows=rows.filter(x=>(x.name+" "+x.id+" "+(x.site||"")).toLowerCase().includes(q));
+      const by={}; rows.slice(0,200).forEach(x=>(by[x.site||"Other"]=by[x.site||"Other"]||[]).push(x));
+      ml.innerHTML=rows.length?Object.keys(by).sort().map(s=>(S.site?"":`<div class="grp">${esc(s)}</div>`)+by[s].map(x=>`<button data-m="${esc(x.id)}">${esc(x.name)}<span class="sub">${esc(x.id)}${x.status&&x.status!=="Running"?" · "+esc(x.status==="Degraded"?"Running with issues":x.status):""}</span></button>`).join("")).join("")
+        :`<div style="padding:12px" class="meta">No machine matches. Try part of the name or ID, or pick All sites.</div>`;
+      ml.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>pickMachine(b.dataset.m)); };
+    ss.onchange=()=>{ S.site=ss.value; try{ localStorage.setItem("nvamp-m-site",S.site); }catch(e){} draw(); };
+    mq.oninput=draw; draw(); return; }
+  $("#chg").onclick=()=>{ keep(); S.mid=""; S.mod=""; S.addTo=null; render(); };
+  const mx=$("#modx"); if(mx) mx.onclick=()=>{ keep(); S.mod=""; render(); setTimeout(()=>{ const i=$("#modq"); if(i) i.focus(); },0); };
+  const mq=$("#modq"); if(mq){ const ml=$("#modl");
+    const draw=()=>{ const q=mq.value.trim(); const rows=modSearch(m,q).slice(0,40);
+      ml.innerHTML=rows.length?rows.map(r=>`<button data-mc="${esc(r.c.code)}" style="padding-left:${12+(q?0:r.c.depth*14)}px"><b>${esc(r.c.code)}</b> ${esc(r.c.code!==r.c.name?r.c.name:"")}${r.p&&q?`<span class="sub">${esc(r.p.name)}</span>`:""}</button>`).join("")
+        :`<div style="padding:12px" class="meta">No module matches "${esc(q)}". Check the number on the machine label, or leave this blank.</div>`;
+      ml.hidden=false; ml.querySelectorAll("[data-mc]").forEach(b=>b.onclick=()=>{ keep(); S.mod=b.dataset.mc; render(); }); };
+    mq.oninput=draw; mq.onfocus=draw; }
+  document.querySelectorAll("[data-addto]").forEach(b=>b.onclick=()=>{ keep(); S.addTo=S.addTo===b.dataset.addto?null:b.dataset.addto; render(); });
+  document.querySelectorAll('[name="st"]').forEach(i=>i.onchange=()=>{ keep(); S.st=i.value; render(); });
+  document.querySelectorAll("[data-rmp]").forEach(b=>b.onclick=()=>{ keep(); S.photos.splice(+b.dataset.rmp,1); render(); });
+  [["#cam"],["#pick"]].forEach(([s])=>{ const i=$(s); if(i) i.onchange=()=>{ keep(); const f=[...i.files]; i.value=""; addPhotos(f); }; });
+}
+function keep(){ const g=s=>{ const e=$(s); return e?e.value:undefined; }; const d=g("#desc"), e=g("#err"), c=g("#con"), q=g("#mq"); if(q!==undefined) S.mq=q; if(d!==undefined) S.desc=d; if(e!==undefined) S.err=e; if(c!==undefined) S.con=c; }
+function pickMachine(id){ S.mq=""; S.mid=id; S.mod=""; S.addTo=null; render(); window.scrollTo(0,0); }
+
+async function submit(){ keep(); const m=M(S.mid); if(!m){ toast("Choose the machine"); return; }
+  if(!S.st){ toast("Tell us whether the machine is running"); return; }
+  const desc=(S.desc||"").trim(); if(desc.length<5){ toast("Describe what's wrong in a few words"); const d=$("#desc"); if(d) d.focus(); return; }
+  const mq=$("#modq"); if(mq&&mq.value.trim()&&!S.mod){ toast("Pick the module from the list, or clear the module box if you're not sure"); mq.focus(); return; }
+  if(S.uploading){ toast("Wait for the photos to finish uploading"); return; }
+  if(!canTicket(mCountry(m))){ toast("Your role can't raise tickets in "+mCountry(m)); return; }
+  const btn=$("#go"); btn.disabled=true;
+  try{ const now=new Date().toISOString();
+    const rep={by:S.ME,name:S.myName,at:now,state:S.st,desc,errCode:(S.err||"").trim(),contact:(S.con||"").trim(),photos:S.photos.slice(),module:S.mod||null};
+    if(S.addTo){ const t=S.tickets.find(x=>x.id===S.addTo); if(!t){ toast("That ticket has changed. Try again."); return; }
+      if(await write("tickets/"+t.id,{reports:[...(t.reports||[]),rep]},"update","Your report was added to "+t.id)) finish(t.id,true); return; }
+    const id=genId("TK"); const od=dutyAt(m.site);
+    const t={machineId:m.id,module:rep.module,site:m.site||"",country:mCountry(m),state:S.st,desc,errCode:rep.errCode,contact:rep.contact,photos:rep.photos,raisedBy:S.ME,raisedName:rep.name,at:now,status:"New",reports:[],woId:null,source:"nvamp"};
+    if(await write("tickets/"+id,t,"set",id+" raised. "+(od.length?od.map(u=>nameOf(u)).join(", ")+" (on duty) will review it.":"It's in the maintenance queue."))){ S.tickets.push(Object.assign({id},t)); finish(id,false,od); } }
+  finally{ btn.disabled=false; } }
+function finish(id,added,od){ S.done={id,added,od:od||[],machine:(M(S.mid)||{}).name||S.mid};
+  $("#main").innerHTML=""; Object.assign(S,{mid:"",mod:"",st:"",addTo:null,photos:[],desc:"",err:"",con:"",mq:""}); render(); window.scrollTo(0,0); }
+function renderDone(){ const d=S.done; $("#bar").hidden=true;
+  $("#main").innerHTML=`<div class="card center"><div style="font-size:44px;color:var(--good)">✓</div><div class="big">${esc(d.id)}</div>
+    <p>${d.added?"Your report was added to this ticket.":"Ticket raised for <b>"+esc(d.machine)+"</b>."}<br>${d.added?"":d.od.length?esc(d.od.map(u=>nameOf(u)).join(", "))+" (on duty) will review it.":"It's in the maintenance queue. For an urgent breakdown, also call maintenance."}</p>
+    <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn" id="dMine">My tickets</button><button class="btn primary" id="dNew">Raise another</button></div></div>`;
+  $("#dNew").onclick=()=>{ S.done=null; render(); }; $("#dMine").onclick=()=>{ S.done=null; S.tab="mine"; loadWOs(); render(); }; }
+
+function renderMine(mine){ $("#bar").hidden=true;
+  const rows=mine.slice().sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,50);
+  $("#main").innerHTML=rows.length?rows.map(t=>{ const s=tkStatus(t); const m=M(tkMachine(t))||{name:tkMachine(t)}; const o=S.open[t.id];
+      return `<div class="card tkcard"><div class="row" style="justify-content:space-between"><span class="meta">${esc(t.id)} · ${ago(t.at)}</span><span class="pill ${s.k}">${esc(s.label)}</span></div>
+        <h3>${esc(m.name||tkMachine(t))}</h3><div>${esc(tkTitle(t))}</div>
+        ${o?`<div class="meta" style="margin-top:8px">${esc(m.id||"")}${t.module?" · "+esc(t.module):""} · ${esc((TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1])}${t.errCode?" · "+esc(t.errCode):""}</div>
+          <p style="white-space:pre-wrap;margin:8px 0">${esc(t.desc)}</p>
+          ${(t.photos||[]).length?`<div class="photos">${t.photos.map(p=>`<a class="ph" href="/api/blob/${esc(p)}" target="_blank" rel="noopener"><img src="/api/blob/${esc(p)}" alt="" loading="lazy"></a>`).join("")}</div>`:""}
+          ${(t.reports||[]).length?`<p class="meta">${t.reports.length} more report${t.reports.length>1?"s":""} added</p>`:""}
+          ${t.woId?`<p class="meta">Work order ${esc(t.woId)}${S.wos[t.woId]&&S.wos[t.woId].assignee?" · "+esc(S.wos[t.woId].assignee):""}</p>`:""}
+          ${t.status==="Rejected"&&t.reject?`<p class="meta">Closed as not a machine fault: ${esc(t.reject.reason||"")}${t.reject.note?" · "+esc(t.reject.note):""}</p>`:""}`:""}
+        ${s.k==="fixed"&&(t.raisedBy===S.ME||canTicket(t.country))?`<p style="margin:10px 0 6px">Maintenance marked this fixed. Is the machine working?</p><div class="row" style="flex-wrap:wrap"><button class="btn" data-reo="${esc(t.id)}">Still a problem</button><button class="btn primary" data-close="${esc(t.id)}">Machine OK: close</button></div>`:""}
+        <button class="btn sm" data-more="${esc(t.id)}" style="margin-top:10px">${o?"Less":"Details"}</button></div>`; }).join("")
+    :`<div class="card center">You haven't raised any tickets yet.</div>`;
+  document.querySelectorAll("[data-more]").forEach(b=>b.onclick=()=>{ S.open[b.dataset.more]=!S.open[b.dataset.more]; render(); });
+  document.querySelectorAll("[data-close]").forEach(b=>b.onclick=async()=>{ b.disabled=true; const id=b.dataset.close;
+    if(await write("tickets/"+id,{status:"Closed",closed:{by:S.ME,at:new Date().toISOString()}},"update",id+" closed")){ toast(id+" closed. Thanks for confirming."); const t=S.tickets.find(x=>x.id===id); if(t) Object.assign(t,{status:"Closed"}); render(); } else b.disabled=false; });
+  document.querySelectorAll("[data-reo]").forEach(b=>b.onclick=async()=>{ const id=b.dataset.reo; const t=S.tickets.find(x=>x.id===id); if(!t) return;
+    const note=(prompt("What's still wrong? The ticket goes back to the engineer on duty for review.")||"").trim(); if(!note){ toast("Say what's still wrong to reopen the ticket"); return; }
+    if(await write("tickets/"+id,{status:"New",reopened:[...(t.reopened||[]),{by:S.ME,at:new Date().toISOString(),note,woId:t.woId||null,review:t.review||null}],woId:null,review:null},"update",id+" reopened and sent back for review")){ toast(id+" reopened and sent back for review"); Object.assign(t,{status:"New",woId:null}); render(); } }); }
+
+/* work orders are only read one by one, for the tickets on "My tickets" (the full list is large) */
+async function loadWOs(){ const ids=[...new Set(S.tickets.filter(t=>(t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME))&&t.woId&&!["Closed","Rejected","New"].includes(t.status)).map(t=>t.woId))].filter(id=>!(id in S.wos)).slice(0,40);
+  if(!ids.length) return; await Promise.all(ids.map(async id=>{ try{ const s=await S.db.doc("workorders/"+id).get(); S.wos[id]=s.exists?s.data():null; }catch(e){} })); if(S.tab==="mine") render(); }
+async function loadNames(ids){ ids=[...new Set(ids)].filter(i=>i&&!(i in S.names)); if(!ids.length||!S.user) return; try{ const ps=await S.user.profiles(ids); ids.forEach(i=>{ const n=ps&&ps[i]&&ps[i].name; S.names[i]=n||""; }); render(); }catch(e){} }
+
+/* ---------- start ---------- */
+(async()=>{
+  try{ const c=window.claude; [S.db,S.user]=await Promise.all([c.use("db"),c.use("user")]); }catch(e){}
+  if(!S.db||!S.user){ $("#main").innerHTML=`<div class="card">You're not signed in. <a href="/ticket.html">Reload</a> to sign in with your company Google account.</div>`; return; }
+  try{ const me=await S.user.me(); S.ME=me.id; S.myName=me.name||me.email||me.id; }catch(e){}
+  try{ S.owner=!!(await S.user.isOwner()); }catch(e){}
+  try{ const w=await S.user.can("data.write"); S.canWrite=w===null||w===undefined?true:!!w; }catch(e){}
+  try{ S.assets=await window.claude.use("assets"); }catch(e){}
+  $("#who").innerHTML=`${esc(S.myName)}<br><a href="/#tickets">Full NVAMP</a>`;
+  const got=new Set(); let started=false;
+  const busyTyping=()=>S.tab==="raise"&&!!document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  const arrived=(k,after)=>{ got.add(k); if(!started){ if(got.size<4) return; started=true; const pm=M(PRE_M); if(pm&&isLive(pm)) S.mid=PRE_M; render(); loadWOs(); return; } if(after) after(); if(!busyTyping()) render(); };
+  const fail=k=>e=>{ if(e&&e.code==="revoked"){ $("#main").innerHTML=`<div class="card">You've been signed out. <a href="/ticket.html">Reload</a> to sign in again.</div>`; return; } arrived(k); };
+  S.db.doc("settings/app").onSnapshot(s=>{ S.settings=s.exists?s.data():{}; arrived("s"); },fail("s"));
+  S.db.collection("machines").onSnapshot(q=>{ S.machines=q.docs.map(d=>Object.assign({id:d.id},d.data())); arrived("m"); },fail("m"));
+  S.db.collection("tickets").onSnapshot(q=>{ S.tickets=q.docs.map(d=>Object.assign({id:d.id},d.data())); arrived("t",()=>{ loadWOs(); loadNames(S.tickets.map(t=>t.raisedBy)); }); },fail("t"));
+  S.db.collection("members").onSnapshot(q=>{ S.members=q.docs.map(d=>Object.assign({id:d.id},d.data())); arrived("u",()=>loadNames(S.members.filter(x=>x.duty).map(x=>x.id))); },fail("u"));
+  $("#tabRaise").onclick=()=>{ keep(); S.tab="raise"; render(); }; $("#tabMine").onclick=()=>{ keep(); S.tab="mine"; loadWOs(); render(); };
+  $("#go").onclick=submit;
+})();
+</script>
+</body>
+</html>
