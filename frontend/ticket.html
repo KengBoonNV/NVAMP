@@ -162,7 +162,9 @@ async function addPhotos(files){ const fs=[...files].slice(0,6-S.photos.length);
     finally{ S.uploading--; render(); } } }
 
 /* ---------- screens ---------- */
-function machinesForMe(){ return S.machines.filter(m=>isLive(m)&&siteType(m.site)!=="inactive"&&canTicket(mCountry(m))).sort((a,b)=>String(a.name).localeCompare(String(b.name))); }
+/* only machines at hubs (not offices or closed sites) in the countries on the raiser's account (Team & settings → People & roles), Admins included */
+const countryNm=c=>{ const v=((S.settings&&S.settings.countries)||{})[c]; return (typeof v==="string"?v:v&&v.name)||({SG:"Singapore",MY:"Malaysia",ID:"Indonesia",PH:"Philippines",VN:"Vietnam",TH:"Thailand"})[c]||c; };
+function machinesForMe(){ const cs=myCountries(); return S.machines.filter(m=>isLive(m)&&m.site&&siteType(m.site)==="hub"&&cs.includes(mCountry(m))&&canTicket(mCountry(m))).sort((a,b)=>String(a.name).localeCompare(String(b.name))); }
 function render(){ keep();
   $("#tabRaise").classList.toggle("on",S.tab==="raise"); $("#tabMine").classList.toggle("on",S.tab==="mine");
   const mine=S.tickets.filter(t=>t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME));
@@ -175,13 +177,15 @@ function render(){ keep();
 function renderRaise(){ const main=$("#main"), bar=$("#bar");
   if(!canTicket()){ bar.hidden=true; main.innerHTML=`<div class="card">${!S.canWrite?"Your account is read-only, so you can't raise tickets here.":roles().length?"Your role can't raise tickets. Ask an Admin to add the Operations team lead role (or another role that raises tickets) in Team &amp; settings.":"You don't have a role in NVAMP yet. Ask an Admin to add you in Team &amp; settings → People &amp; roles."}</div>`; return; }
   const list=machinesForMe(); const m=M(S.mid);
-  if(!list.length&&!m){ bar.hidden=true; main.innerHTML=`<div class="card">No machines are set up for your countries yet.</div>`; return; }
-  const sites=[...new Set(list.map(x=>x.site||"Other"))].sort();
+  const cl=myCountries().map(countryNm).join(", ");
+  if(!list.length&&!m){ bar.hidden=true; main.innerHTML=`<div class="card">No hubs with machines in your countries (${esc(cl)}). If you work in another country, ask an Admin to add it to your account in Team &amp; settings → People &amp; roles.</div>`; return; }
+  const sites=[...new Set(list.map(x=>x.site))].sort();
+  if(S.site&&!sites.includes(S.site)) S.site=""; if(sites.length===1) S.site=sites[0];
   let h="";
   /* 1. machine */
-  h+=`<div class="card"><span class="lbl">Machine</span>`;
+  h+=`<div class="card"><span class="lbl">Machine <span class="hint">hubs in ${esc(cl)}</span></span>`;
   if(m){ h+=`<div class="picked"><div class="t"><b>${esc(m.name)}</b><span class="meta">${esc(m.id)}${m.site?" · "+esc(m.site):""}</span></div><button class="btn sm" id="chg">Change</button></div>`; }
-  else { h+=`<div class="row"><select id="site" aria-label="Site" style="flex:0 0 38%"><option value="">All sites</option>${sites.map(s=>`<option ${s===S.site?"selected":""}>${esc(s)}</option>`).join("")}</select>
+  else { h+=`<div class="row"><select id="site" aria-label="Hub" style="flex:0 0 38%">${sites.length>1?`<option value="">All hubs</option>`:""}${sites.map(s=>`<option ${s===S.site?"selected":""}>${esc(s)}</option>`).join("")}</select>
       <input type="search" id="mq" placeholder="Search name or ID" autocomplete="off" enterkeyhint="search" value="${esc(S.mq||"")}"></div><div class="list" id="ml"></div>`; }
   h+=`</div>`;
   if(m){
@@ -209,11 +213,11 @@ function renderRaise(){ const main=$("#main"), bar=$("#bar");
   bar.hidden=!m; $("#go").textContent=S.addTo?"Add my report to "+S.addTo:"Raise ticket"; $("#go").disabled=!!S.uploading;
   /* wiring */
   if(!m){ const mq=$("#mq"), ml=$("#ml"), ss=$("#site");
-    const draw=()=>{ const q=mq.value.trim().toLowerCase(); let rows=list.filter(x=>!S.site||(x.site||"Other")===S.site);
+    const draw=()=>{ const q=mq.value.trim().toLowerCase(); let rows=list.filter(x=>!S.site||x.site===S.site);
       if(q) rows=rows.filter(x=>(x.name+" "+x.id+" "+(x.site||"")).toLowerCase().includes(q));
-      const by={}; rows.slice(0,200).forEach(x=>(by[x.site||"Other"]=by[x.site||"Other"]||[]).push(x));
+      const by={}; rows.slice(0,200).forEach(x=>(by[x.site]=by[x.site]||[]).push(x));
       ml.innerHTML=rows.length?Object.keys(by).sort().map(s=>(S.site?"":`<div class="grp">${esc(s)}</div>`)+by[s].map(x=>`<button data-m="${esc(x.id)}">${esc(x.name)}<span class="sub">${esc(x.id)}${x.status&&x.status!=="Running"?" · "+esc(x.status==="Degraded"?"Running with issues":x.status):""}</span></button>`).join("")).join("")
-        :`<div style="padding:12px" class="meta">No machine matches. Try part of the name or ID, or pick All sites.</div>`;
+        :`<div style="padding:12px" class="meta">No machine matches. Try part of the name or ID${sites.length>1?", or pick All hubs":""}.</div>`;
       ml.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>pickMachine(b.dataset.m)); };
     ss.onchange=()=>{ S.site=ss.value; try{ localStorage.setItem("nvamp-m-site",S.site); }catch(e){} draw(); };
     mq.oninput=draw; draw(); return; }
@@ -293,7 +297,7 @@ async function loadNames(ids){ ids=[...new Set(ids)].filter(i=>i&&!(i in S.names
   $("#who").innerHTML=`${esc(S.myName)}<br><a href="/#tickets">Full NVAMP</a>`;
   const got=new Set(); let started=false;
   const busyTyping=()=>S.tab==="raise"&&!!document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-  const arrived=(k,after)=>{ got.add(k); if(!started){ if(got.size<4) return; started=true; const pm=M(PRE_M); if(pm&&isLive(pm)) S.mid=PRE_M; render(); loadWOs(); return; } if(after) after(); if(!busyTyping()) render(); };
+  const arrived=(k,after)=>{ got.add(k); if(!started){ if(got.size<4) return; started=true; if(PRE_M){ if(machinesForMe().some(x=>x.id===PRE_M)) S.mid=PRE_M; else if(M(PRE_M)) setTimeout(()=>toast("That machine isn't at a hub in your countries, so pick one from the list"),300); } render(); loadWOs(); return; } if(after) after(); if(!busyTyping()) render(); };
   const fail=k=>e=>{ if(e&&e.code==="revoked"){ $("#main").innerHTML=`<div class="card">You've been signed out. <a href="/ticket.html">Reload</a> to sign in again.</div>`; return; } arrived(k); };
   S.db.doc("settings/app").onSnapshot(s=>{ S.settings=s.exists?s.data():{}; arrived("s"); },fail("s"));
   S.db.collection("machines").onSnapshot(q=>{ S.machines=q.docs.map(d=>Object.assign({id:d.id},d.data())); arrived("m"); },fail("m"));
