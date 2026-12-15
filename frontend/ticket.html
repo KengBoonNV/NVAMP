@@ -38,6 +38,10 @@
   .list button:active { background:var(--chip); }
   .list .sub { display:block; color:var(--muted); font-size:13px; }
   .list .grp { padding:6px 12px; font-size:12px; font-weight:700; color:var(--muted); background:var(--chip); text-transform:uppercase; letter-spacing:.03em; }
+  .where { display:flex; gap:10px; align-items:center; padding:10px 12px; border-radius:10px; background:var(--chip); }
+  .where .t { flex:1; min-width:0; } .where .t b { display:block; }
+  .seg { display:flex; gap:8px; flex-wrap:wrap; } .seg .btn { flex:1; min-width:120px; padding:13px; }
+  select:disabled { background:var(--chip); color:var(--muted); opacity:1; }
   .picked { display:flex; gap:10px; align-items:center; padding:12px; border:2px solid var(--info); border-radius:10px; }
   .picked .t { flex:1; min-width:0; }
   .picked .t b { display:block; overflow:hidden; text-overflow:ellipsis; }
@@ -101,7 +105,7 @@ const ago=t=>{ const m=Math.round((Date.now()-new Date(t))/6e4); return m<1?"jus
 const S={ db:null, user:null, assets:null, ME:null, myName:"", owner:false, canWrite:false,
   settings:null, machines:[], tickets:[], members:[], wos:{}, names:{},
   tab:"raise", site:"", mid:"", mod:"", st:"", addTo:null, photos:[], uploading:0, done:null, open:{} };
-try{ S.site=localStorage.getItem("nvamp-m-site")||""; }catch(e){}
+S.step="where"; try{ const w=JSON.parse(localStorage.getItem("nvamp-m-where")||"null"); if(w){ S.ctry=w.c||""; S.site=w.site||""; S.op=w.op||""; } }catch(e){}
 const P=new URLSearchParams(location.search); const PRE_M=P.get("m")||P.get("machine")||"";
 if(P.get("tab")==="mine") S.tab="mine";
 
@@ -174,19 +178,45 @@ function render(){ keep();
   if(S.done) return renderDone();
   renderRaise(); }
 
+/* 1. where: country (fixed when the account has one), hub, then operation (Core / Cold Chain) */
+const opsOrder=()=>(S.settings&&S.settings.operations&&S.settings.operations.length)?S.settings.operations:["Core","Cold Chain"];
+function where(list){ const cs=myCountries(); if(!cs.includes(S.ctry)) S.ctry=cs.length===1?cs[0]:"";
+  const inC=list.filter(x=>mCountry(x)===S.ctry); const hubs=[...new Set(inC.map(x=>x.site))].sort();
+  if(S.site&&!hubs.includes(S.site)) S.site=""; if(!S.site&&hubs.length===1) S.site=hubs[0];
+  const atHub=inC.filter(x=>x.site===S.site); const ord=opsOrder(); const rk=o=>{ const i=ord.indexOf(o); return i<0?99:i; };
+  const ops=[...new Set(atHub.map(x=>x.operation).filter(Boolean))].sort((a,b)=>rk(a)-rk(b)||a.localeCompare(b));
+  if(S.op&&!ops.includes(S.op)) S.op=""; if(!S.op&&ops.length===1) S.op=ops[0];
+  /* a machine with no operation set is listed under every operation, so it can't be missed */
+  const machines=atHub.filter(x=>!S.op||!x.operation||x.operation===S.op);
+  return {cs,hubs,ops,inC,machines}; }
+const whereDone=W=>!!(S.ctry&&S.site&&(!W.ops.length||S.op));
+function saveWhere(){ try{ localStorage.setItem("nvamp-m-where",JSON.stringify({c:S.ctry,site:S.site,op:S.op})); }catch(e){} }
+function renderWhere(W){ const main=$("#main"), bar=$("#bar"); S.step="where";
+  const n=s=>W.inC.filter(x=>x.site===s).length;
+  main.innerHTML=`<div class="card"><span class="lbl" style="font-size:18px">Where is the machine?</span><p class="meta" style="margin:0 0 14px">Pick your hub and operation. You choose the machine on the next page.</p>
+    <label class="lbl" for="wc">Country</label><select id="wc" ${W.cs.length===1?"disabled":""}>${W.cs.length>1?`<option value="">Choose the country…</option>`:""}${W.cs.map(c=>`<option value="${esc(c)}" ${c===S.ctry?"selected":""}>${esc(countryNm(c))}</option>`).join("")}</select>
+    ${W.cs.length===1?`<p class="meta" style="margin:4px 0 0">The country on your account</p>`:""}
+    <label class="lbl" for="wh" style="margin-top:16px">Hub</label><select id="wh" ${S.ctry&&W.hubs.length?"":"disabled"}><option value="">${!S.ctry?"Choose the country first":W.hubs.length?"Choose the hub…":"No hubs with machines in "+esc(countryNm(S.ctry))}</option>${W.hubs.map(s=>`<option value="${esc(s)}" ${s===S.site?"selected":""}>${esc(s)} (${n(s)} machine${n(s)===1?"":"s"})</option>`).join("")}</select>
+    ${S.site&&W.ops.length?`<span class="lbl" style="margin-top:16px">Operation</span><div class="seg">${W.ops.map(o=>`<button class="btn ${o===S.op?"on":""}" data-op="${esc(o)}" aria-pressed="${o===S.op}">${esc(o)}</button>`).join("")}</div>`:""}
+  </div>`;
+  const ok=whereDone(W); bar.hidden=false; const go=$("#go"); go.textContent=ok?`Next: choose the machine (${W.machines.length})`:"Next: choose the machine"; go.disabled=!ok;
+  $("#wc").onchange=e=>{ S.ctry=e.target.value; S.site=""; S.op=""; saveWhere(); render(); };
+  $("#wh").onchange=e=>{ S.site=e.target.value; S.op=""; saveWhere(); render(); };
+  document.querySelectorAll("[data-op]").forEach(b=>b.onclick=()=>{ S.op=b.dataset.op; saveWhere(); render(); }); }
+function nextWhere(){ const W=where(machinesForMe()); if(!whereDone(W)) return; saveWhere(); S.step="machine"; S.mq=""; render(); window.scrollTo(0,0); }
 function renderRaise(){ const main=$("#main"), bar=$("#bar");
   if(!canTicket()){ bar.hidden=true; main.innerHTML=`<div class="card">${!S.canWrite?"Your account is read-only, so you can't raise tickets here.":roles().length?"Your role can't raise tickets. Ask an Admin to add the Operations team lead role (or another role that raises tickets) in Team &amp; settings.":"You don't have a role in NVAMP yet. Ask an Admin to add you in Team &amp; settings → People &amp; roles."}</div>`; return; }
   const list=machinesForMe(); const m=M(S.mid);
   const cl=myCountries().map(countryNm).join(", ");
   if(!list.length&&!m){ bar.hidden=true; main.innerHTML=`<div class="card">No hubs with machines in your countries (${esc(cl)}). If you work in another country, ask an Admin to add it to your account in Team &amp; settings → People &amp; roles.</div>`; return; }
-  const sites=[...new Set(list.map(x=>x.site))].sort();
-  if(S.site&&!sites.includes(S.site)) S.site=""; if(sites.length===1) S.site=sites[0];
+  const W=where(list);
+  if(!m&&(S.step!=="machine"||!whereDone(W))) return renderWhere(W);
   let h="";
-  /* 1. machine */
-  h+=`<div class="card"><span class="lbl">Machine <span class="hint">hubs in ${esc(cl)}</span></span>`;
-  if(m){ h+=`<div class="picked"><div class="t"><b>${esc(m.name)}</b><span class="meta">${esc(m.id)}${m.site?" · "+esc(m.site):""}</span></div><button class="btn sm" id="chg">Change</button></div>`; }
-  else { h+=`<div class="row"><select id="site" aria-label="Hub" style="flex:0 0 38%">${sites.length>1?`<option value="">All hubs</option>`:""}${sites.map(s=>`<option ${s===S.site?"selected":""}>${esc(s)}</option>`).join("")}</select>
-      <input type="search" id="mq" placeholder="Search name or ID" autocomplete="off" enterkeyhint="search" value="${esc(S.mq||"")}"></div><div class="list" id="ml"></div>`; }
+  /* 2. machine, from the hub and operation picked on the first page */
+  h+=`<div class="card"><span class="lbl">Machine</span>`;
+  if(m){ h+=`<div class="picked"><div class="t"><b>${esc(m.name)}</b><span class="meta">${esc(m.id)}${m.site?" · "+esc(m.site):""}${m.operation?" · "+esc(m.operation):""}</span></div><button class="btn sm" id="chg">Change</button></div>`; }
+  else { h+=`<div class="where"><div class="t"><b>${esc(S.site)}${S.op?" · "+esc(S.op):""}</b><span class="meta">${esc(countryNm(S.ctry))} · ${W.machines.length} machine${W.machines.length===1?"":"s"}</span></div><button class="btn sm" id="chgW">Change</button></div>
+      <input type="search" id="mq" placeholder="Search name or ID" autocomplete="off" enterkeyhint="search" value="${esc(S.mq||"")}" style="margin-top:10px"><div class="list" id="ml"></div>`; }
   h+=`</div>`;
   if(m){
     const comps=flatComps(m);
@@ -212,14 +242,13 @@ function renderRaise(){ const main=$("#main"), bar=$("#bar");
   main.innerHTML=h;
   bar.hidden=!m; $("#go").textContent=S.addTo?"Add my report to "+S.addTo:"Raise ticket"; $("#go").disabled=!!S.uploading;
   /* wiring */
-  if(!m){ const mq=$("#mq"), ml=$("#ml"), ss=$("#site");
-    const draw=()=>{ const q=mq.value.trim().toLowerCase(); let rows=list.filter(x=>!S.site||x.site===S.site);
-      if(q) rows=rows.filter(x=>(x.name+" "+x.id+" "+(x.site||"")).toLowerCase().includes(q));
-      const by={}; rows.slice(0,200).forEach(x=>(by[x.site]=by[x.site]||[]).push(x));
-      ml.innerHTML=rows.length?Object.keys(by).sort().map(s=>(S.site?"":`<div class="grp">${esc(s)}</div>`)+by[s].map(x=>`<button data-m="${esc(x.id)}">${esc(x.name)}<span class="sub">${esc(x.id)}${x.status&&x.status!=="Running"?" · "+esc(x.status==="Degraded"?"Running with issues":x.status):""}</span></button>`).join("")).join("")
-        :`<div style="padding:12px" class="meta">No machine matches. Try part of the name or ID${sites.length>1?", or pick All hubs":""}.</div>`;
+  if(!m){ const mq=$("#mq"), ml=$("#ml");
+    const draw=()=>{ const q=mq.value.trim().toLowerCase(); let rows=W.machines;
+      if(q) rows=rows.filter(x=>(x.name+" "+x.id).toLowerCase().includes(q));
+      ml.innerHTML=rows.length?rows.slice(0,200).map(x=>`<button data-m="${esc(x.id)}">${esc(x.name)}<span class="sub">${esc(x.id)}${x.status&&x.status!=="Running"?" · "+esc(x.status==="Degraded"?"Running with issues":x.status):""}</span></button>`).join("")
+        :`<div style="padding:12px" class="meta">No machine matches. Try part of the name or ID, or change the hub or operation.</div>`;
       ml.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>pickMachine(b.dataset.m)); };
-    ss.onchange=()=>{ S.site=ss.value; try{ localStorage.setItem("nvamp-m-site",S.site); }catch(e){} draw(); };
+    $("#chgW").onclick=()=>{ S.step="where"; S.mq=""; render(); window.scrollTo(0,0); };
     mq.oninput=draw; draw(); return; }
   $("#chg").onclick=()=>{ keep(); S.mid=""; S.mod=""; S.addTo=null; render(); };
   const mx=$("#modx"); if(mx) mx.onclick=()=>{ keep(); S.mod=""; render(); setTimeout(()=>{ const i=$("#modq"); if(i) i.focus(); },0); };
@@ -297,14 +326,14 @@ async function loadNames(ids){ ids=[...new Set(ids)].filter(i=>i&&!(i in S.names
   $("#who").innerHTML=`${esc(S.myName)}<br><a href="/#tickets">Full NVAMP</a>`;
   const got=new Set(); let started=false;
   const busyTyping=()=>S.tab==="raise"&&!!document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-  const arrived=(k,after)=>{ got.add(k); if(!started){ if(got.size<4) return; started=true; if(PRE_M){ if(machinesForMe().some(x=>x.id===PRE_M)) S.mid=PRE_M; else if(M(PRE_M)) setTimeout(()=>toast("That machine isn't at a hub in your countries, so pick one from the list"),300); } render(); loadWOs(); return; } if(after) after(); if(!busyTyping()) render(); };
+  const arrived=(k,after)=>{ got.add(k); if(!started){ if(got.size<4) return; started=true; if(PRE_M){ const pm=machinesForMe().find(x=>x.id===PRE_M); if(pm){ Object.assign(S,{ctry:mCountry(pm),site:pm.site,op:pm.operation||"",step:"machine",mid:PRE_M}); } else if(M(PRE_M)) setTimeout(()=>toast("That machine isn't at a hub in your countries, so pick one from the list"),300); } render(); loadWOs(); return; } if(after) after(); if(!busyTyping()) render(); };
   const fail=k=>e=>{ if(e&&e.code==="revoked"){ $("#main").innerHTML=`<div class="card">You've been signed out. <a href="/ticket.html">Reload</a> to sign in again.</div>`; return; } arrived(k); };
   S.db.doc("settings/app").onSnapshot(s=>{ S.settings=s.exists?s.data():{}; arrived("s"); },fail("s"));
   S.db.collection("machines").onSnapshot(q=>{ S.machines=q.docs.map(d=>Object.assign({id:d.id},d.data())); arrived("m"); },fail("m"));
   S.db.collection("tickets").onSnapshot(q=>{ S.tickets=q.docs.map(d=>Object.assign({id:d.id},d.data())); arrived("t",()=>{ loadWOs(); loadNames(S.tickets.map(t=>t.raisedBy)); }); },fail("t"));
   S.db.collection("members").onSnapshot(q=>{ S.members=q.docs.map(d=>Object.assign({id:d.id},d.data())); arrived("u",()=>loadNames(S.members.filter(x=>x.duty).map(x=>x.id))); },fail("u"));
   $("#tabRaise").onclick=()=>{ keep(); S.tab="raise"; render(); }; $("#tabMine").onclick=()=>{ keep(); S.tab="mine"; loadWOs(); render(); };
-  $("#go").onclick=submit;
+  $("#go").onclick=()=>{ if(M(S.mid)) submit(); else nextWhere(); };
 })();
 </script>
 </body>
