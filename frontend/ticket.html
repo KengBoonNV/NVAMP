@@ -196,7 +196,7 @@ function renderRaise(){ const main=$("#main"), bar=$("#bar");
     h+=`<div class="card"><span class="lbl">Is the machine running?</span><div class="states">${TK_STATE.map(([k,l,d])=>`<label class="${S.st===k?"on":""}"><input type="radio" name="st" value="${k}" ${S.st===k?"checked":""}><span class="ic ${k}">${ICON[k]}</span><span><b>${esc(l)}</b><br><span class="hint">${esc(d)}</span></span></label>`).join("")}</div></div>
     <div class="card"><label class="lbl" for="desc">What's wrong?</label><textarea id="desc" placeholder="Describe what you see, hear or what the screen shows. e.g. Parcels jam at the induction belt every few minutes since 10am">${esc(S.desc||"")}</textarea></div>
     <div class="card"><label class="lbl" for="err">Error code or alarm on screen <span class="hint">if any</span></label><input type="text" id="err" placeholder="e.g. E-104" value="${esc(S.err||"")}">
-      <label class="lbl" for="con" style="margin-top:12px">How to reach you <span class="hint">optional</span></label><input type="text" id="con" placeholder="e.g. radio ch 3, ext 221" value="${esc(S.con||"")}"></div>
+      <label class="lbl" for="con" style="margin-top:12px">Where are you at <span class="hint">optional, so maintenance can find you</span></label><input type="text" id="con" placeholder="e.g. Induction area, near chute 12" value="${esc(S.con||"")}"></div>
     <div class="card"><span class="lbl">Photos <span class="hint">optional, up to 6</span></span>
       ${S.photos.length?`<div class="photos">${S.photos.map((p,i)=>`<div class="ph"><img src="/api/blob/${esc(p)}" alt="Photo ${i+1}"><button class="x" data-rmp="${i}" aria-label="Remove photo">✕</button></div>`).join("")}</div>`:""}
       ${S.uploading?`<p class="meta">Uploading ${S.uploading} photo${S.uploading>1?"s":""}…</p>`:""}
@@ -261,7 +261,7 @@ function renderMine(mine){ $("#bar").hidden=true;
   $("#main").innerHTML=rows.length?rows.map(t=>{ const s=tkStatus(t); const m=M(tkMachine(t))||{name:tkMachine(t)}; const o=S.open[t.id];
       return `<div class="card tkcard"><div class="row" style="justify-content:space-between"><span class="meta">${esc(t.id)} · ${ago(t.at)}</span><span class="pill ${s.k}">${esc(s.label)}</span></div>
         <h3>${esc(m.name||tkMachine(t))}</h3>${o?"":`<div>${esc(tkTitle(t))}</div>`}
-        ${o?`<div class="meta" style="margin-top:8px">${esc(m.id||"")}${t.module?" · "+esc(t.module):""} · ${esc((TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1])}${t.errCode?" · "+esc(t.errCode):""}</div>
+        ${o?`<div class="meta" style="margin-top:8px">${esc(m.id||"")}${t.module?" · "+esc(t.module):""} · ${esc((TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1])}${t.errCode?" · "+esc(t.errCode):""}${t.contact?" · at "+esc(t.contact):""}</div>
           <p style="white-space:pre-wrap;margin:8px 0">${esc(t.desc)}</p>
           ${(t.photos||[]).length?`<div class="photos">${t.photos.map(p=>`<a class="ph" href="/api/blob/${esc(p)}" target="_blank" rel="noopener"><img src="/api/blob/${esc(p)}" alt="" loading="lazy"></a>`).join("")}</div>`:""}
           ${(t.reports||[]).length?`<p class="meta">${t.reports.length} more report${t.reports.length>1?"s":""} added</p>`:""}

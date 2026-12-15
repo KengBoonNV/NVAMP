@@ -662,7 +662,7 @@ function raiseTicket(pre={}){ if(!guard("ticket")) return;
     <div class="full"><div class="small" style="color:var(--text-2);margin-bottom:4px">Is the machine running?</div><div class="tkst">${TK_STATE.map(([k,l,d])=>`<label data-st="${k}"><input type="radio" name="tst" value="${k}"><span><b>${statusIcon[k]} ${l}</b><br><span class="small muted">${d}</span></span></label>`).join("")}</div></div>
     <label class="full">What's wrong?<textarea name="tdesc" rows="4" placeholder="Describe what you see, hear or what the screen shows. e.g. Parcels jam at the induction belt every few minutes since 10am"></textarea></label>
     <label>Error code or alarm on screen <span class="dzhint">if any</span><input name="terr" placeholder="e.g. E-104"></label>
-    <label>How to reach you <span class="dzhint">optional</span><input name="tcon" placeholder="e.g. radio ch 3, ext 221"></label>
+    <label>Where are you at <span class="dzhint">optional, so maintenance can find you</span><input name="tcon" placeholder="e.g. Induction area, near chute 12"></label>
     <div class="full"><div class="small" style="color:var(--text-2);margin-bottom:4px">Photos <span class="muted">optional, up to 6. Choose, take, or drag them here.</span></div><div class="gph" id="tkPhs"><label class="add">+ Add photos<input type="file" accept="image/*" multiple id="tkPh"></label></div></div>
   </div>
   <p class="small" id="tkWho"></p>
@@ -755,7 +755,7 @@ function vTickets(el){
 function ticketDetail(id){ const t=D.tickets.find(x=>x.id===id); if(!t) return; const s=tkStatus(t); const m=M(t.machineId)||{id:t.machineId,name:t.machineId}; const w=tkWO(t);
   const tri=can("ticketTriage",t.country); const canConfirm=t.raisedBy===ME||can("ticket",t.country);
   const phs=a=>(a||[]).length?`<div class="tkph">${a.map(p=>`<a href="/api/blob/${esc(p)}" target="_blank" rel="noopener" title="Open photo"><img src="/api/blob/${esc(p)}" alt="Ticket photo"></a>`).join("")}</div>`:"";
-  const repHtml=r=>`<div class="tkbox" style="margin-top:6px"><div class="small"><b>${esc(r.name||nameOf(r.by))}</b> <span class="muted">· ${fmtT(r.at)} · ${esc(tkStateLbl(r.state))}${r.module?" · "+esc(compShort(m,r.module)):""}${r.errCode?" · error "+esc(r.errCode):""}</span></div><div style="white-space:pre-line">${esc(r.desc||"")}</div>${r.contact?`<div class="small muted">Contact: ${esc(r.contact)}</div>`:""}${phs(r.photos)}</div>`;
+  const repHtml=r=>`<div class="tkbox" style="margin-top:6px"><div class="small"><b>${esc(r.name||nameOf(r.by))}</b> <span class="muted">· ${fmtT(r.at)} · ${esc(tkStateLbl(r.state))}${r.module?" · "+esc(compShort(m,r.module)):""}${r.errCode?" · error "+esc(r.errCode):""}</span></div><div style="white-space:pre-line">${esc(r.desc||"")}</div>${r.contact?`<div class="small muted">Location: ${esc(r.contact)}</div>`:""}${phs(r.photos)}</div>`;
   const ev=[[t.at,`Raised by <b>${esc(t.raisedName||nameOf(t.raisedBy))}</b>${t.source&&t.source!=="nvamp"?` via ${t.source==="gchat"?"Google Chat":esc(t.source)}${t.sourceSpace?" ("+esc(t.sourceSpace)+")":""}${t.sourceUrl?` · <a href="${esc(t.sourceUrl)}" target="_blank" rel="noopener">open message</a>`:""}`:""}`]];
   (t.reports||[]).forEach(r=>ev.push([r.at,`<b>${esc(r.name||nameOf(r.by))}</b> reported the same problem`]));
   const revEv=(rv,wid,start,first)=>rv?[rv.at,`${rv.how==="reject"?"Closed as not a machine fault by":rv.how==="merge"?"Added to "+esc(wid||"")+" by":"Reviewed by"} <b>${esc(nameOf(rv.by))}</b>${rv.how==="wo"?", who opened "+esc(wid||""):""} <span class="muted">· ${durTxt(new Date(rv.at)-new Date(start))} after ${first?"it was raised":"reopening"}</span>`]:null;
@@ -772,7 +772,7 @@ function ticketDetail(id){ const t=D.tickets.find(x=>x.id===id); if(!t) return; 
   modal(`<h3>${esc(t.id)} · ${esc(tkTitle(t))}</h3><div style="margin:-4px 0 10px">${pill(s.cls,s.label)}</div>
   <div class="kvgrid"><div>Machine reported</div><div>${esc(m.name)} <span class="small muted">${esc(t.machineId)}</span>${t.module?` › ${esc(compLabel(m,t.module))}`:""}${moved?`<div class="small s-info">Corrected by the engineer to ${esc(t.woMachine)}${t.woModule?" › "+esc(compLabel(M(t.woMachine)||{},t.woModule)):""}</div>`:""}</div>
   <div>Machine state</div><div>${mStatus(t.state)}</div>
-  <div>Raised</div><div>${esc(t.raisedName||nameOf(t.raisedBy))} · ${fmtT(t.at)} <span class="small muted">(${ago(t.at)})</span>${t.contact?`<div class="small muted">Contact: ${esc(t.contact)}</div>`:""}</div>
+  <div>Raised</div><div>${esc(t.raisedName||nameOf(t.raisedBy))} · ${fmtT(t.at)} <span class="small muted">(${ago(t.at)})</span>${t.contact?`<div class="small muted">Location: ${esc(t.contact)}</div>`:""}</div>
   ${t.errCode?`<div>Error code</div><div>${esc(t.errCode)}</div>`:""}
   <div>What's wrong</div><div style="white-space:pre-line">${esc(t.desc||"")}</div></div>
   ${phs(t.photos)}
