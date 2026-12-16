@@ -215,6 +215,9 @@ def build_router(get_store: Callable[[], Any], blob_get: Callable[[str], Any] | 
         if body.sourceUrl and re.match(r"^https?://", body.sourceUrl.strip()):
             t["sourceUrl"] = body.sourceUrl.strip()
         await store.set_doc("tickets/" + tid, t, raised_by)
+        import gchat
+        base = (os.getenv("APP_URL") or "").rstrip("/") or ("https://" + (request.headers.get("x-forwarded-host") or request.headers.get("host") or ""))
+        gchat.ticket_changed(store, "tickets/" + tid, None, t, base)
         await store.set_doc("syslog/" + secrets.token_hex(10), {
             "t": now, "by": raised_by, "summary": f"{tid} raised via {body.source} for {m.get('name') or mid} by {body.reporterName.strip()}",
             "result": "ok", "page": "integration",

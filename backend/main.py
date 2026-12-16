@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+import gchat
 import store as store_mod
 
 STORE: Any = None
@@ -304,22 +305,50 @@ async def batch_set(body: BatchSetIn, v: Viewer = Depends(current_viewer)):
     return {"ok": True}
 
 
+def base_url(request: Request) -> str:
+    """The app's public address, for links in Google Chat alerts."""
+    u = os.getenv("APP_URL")
+    if u:
+        return u.rstrip("/")
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    return ("https://" if DEPLOYED else request.url.scheme + "://") + host.split(",")[0].strip()
+
+
+async def _alerts_before(path: str):
+    """The document as it was, only when a Google Chat alert may need it (tickets, work orders)."""
+    if gchat.enabled() and (gchat.TICKET_PATH.match(path) or gchat.WO_PATH.match(path)):
+        return True, await STORE.get_doc(path)
+    return False, None
+
+
+async def _alerts_after(request: Request, path: str, watch: bool, before):
+    if not watch:
+        return
+    after = await STORE.get_doc(path)
+    gchat.ticket_changed(STORE, path, before, after, base_url(request))
+    gchat.workorder_changed(STORE, path, before, after, base_url(request))
+
+
 @app.put("/api/db/doc", response_model=Ok)
-async def set_doc(body: DocIn, path: str = Query(...), v: Viewer = Depends(current_viewer)):
+async def set_doc(body: DocIn, request: Request, path: str = Query(...), v: Viewer = Depends(current_viewer)):
     _check_path(path, True)
     _check_write(path, v)
+    watch, before = await _alerts_before(path)
     await STORE.set_doc(path, _check_body(body.data), v.id)
+    await _alerts_after(request, path, watch, before)
     return {"ok": True}
 
 
 @app.patch("/api/db/doc", response_model=Ok)
-async def update_doc(body: DocIn, path: str = Query(...), v: Viewer = Depends(current_viewer)):
+async def update_doc(body: DocIn, request: Request, path: str = Query(...), v: Viewer = Depends(current_viewer)):
     _check_path(path, True)
     _check_write(path, v)
+    watch, before = await _alerts_before(path)
     try:
         await STORE.update_doc(path, _check_body(body.data), v.id)
     except store_mod.NotFound:
         raise HTTPException(404, "document does not exist")
+    await _alerts_after(request, path, watch, before)
     return {"ok": True}
 
 
