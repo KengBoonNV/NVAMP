@@ -120,8 +120,8 @@ const countryOfSite=s=>((S.settings&&S.settings.siteCountry)||{})[s]||defCountry
 const mCountry=m=>m.country||countryOfSite(m.site);
 const person=uid=>((S.settings&&S.settings.people)||{})[uid]||null;
 const roles=()=>S.owner?["admin"]:((person(S.ME)||{}).roles||[]);
-/* technicians see every ticket in their countries on the second tab, and can acknowledge them */
-const isTech=()=>roles().includes("technician");
+/* technicians, planners and admins see every ticket in their countries on the second tab, and can acknowledge them */
+const isTech=()=>roles().some(r=>["technician","planner","admin"].includes(r));
 const myCountries=()=>{ const p=person(S.ME); return p&&p.countries&&p.countries.length?p.countries:[defCountry()]; };
 function canTicket(c){ if(!S.canWrite||!S.ME) return false; const R=roles(); if(R.includes("admin")) return true; if(!TICKET_ROLES.some(r=>R.includes(r))) return false; return !c||myCountries().includes(c); }
 const nameOf=(uid,fb)=>S.names[uid]||((person(uid)||{}).name)||fb||"Someone";
