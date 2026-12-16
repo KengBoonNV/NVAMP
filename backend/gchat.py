@@ -153,9 +153,7 @@ def _new_ticket_card(tid: str, name: str, link: str, t: dict) -> dict:
     if t.get("errCode"):
         lines.append(row("⚠️", "Error code / alarm", _esc(t.get("errCode"))))
     lines.append(row("🕒", "Raised", _esc(_when(t.get("at"), t.get("utc")))))
-    first, _, rest = desc.partition("\n")
-    summary = _esc(first.strip()) or "<i>Left empty by the person who raised it</i>"
-    body = _esc(rest.strip()).replace("\n", "<br>") if rest.strip() else "<i>No further details given</i>"
+    body = _esc(desc).replace("\n", "<br>") if desc else "<i>Left empty by the person who raised it</i>"
     extra = [f"📷 {photos} photo{'s' if photos != 1 else ''} attached: open the ticket to see them"] if photos else []
     head = f"❗ New ticket {tid} · {name} · {STATE_TXT.get(t.get('state'), t.get('state'))}"
     return {
@@ -164,8 +162,7 @@ def _new_ticket_card(tid: str, name: str, link: str, t: dict) -> dict:
             "header": {"title": f"❗ New ticket has been filed ❗", "subtitle": f"{tid} · {name} · {t.get('site') or ''}"},
             "sections": [
                 {"widgets": [{"textParagraph": {"text": "<br>".join(lines)}}]},
-                {"widgets": [{"textParagraph": {"text": f"🧐 <b><u>Summary</u>:</b><br>{summary}"}},
-                             {"textParagraph": {"text": f"🧐 <b><u>Description</u>:</b><br>{body}"}}]
+                {"widgets": [{"textParagraph": {"text": f"🧐 <b><u>Description</u>:</b><br>{body}"}}]
                  + [{"textParagraph": {"text": e}} for e in extra]},
                 {"widgets": [{"buttonList": {"buttons": [{"text": "👉 Open the ticket to acknowledge it",
                                                           "onClick": {"openLink": {"url": link}}}]}}]},
