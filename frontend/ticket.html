@@ -76,6 +76,7 @@
   .pill.work { background:color-mix(in srgb,var(--warn) 18%,var(--card)); color:var(--warn); }
   .pill.fixed, .pill.closed { background:color-mix(in srgb,var(--good) 16%,var(--card)); color:var(--good); }
   .tkcard h3 { font-size:16px; margin:4px 0; }
+  .ackline { margin-top:8px; padding:6px 10px; border-radius:8px; font-size:13px; background:color-mix(in srgb,var(--good) 12%,var(--card)); }
   .meta { color:var(--muted); font-size:13px; }
   .center { text-align:center; }
   .big { font-size:22px; font-weight:700; margin:6px 0; }
@@ -119,6 +120,8 @@ const countryOfSite=s=>((S.settings&&S.settings.siteCountry)||{})[s]||defCountry
 const mCountry=m=>m.country||countryOfSite(m.site);
 const person=uid=>((S.settings&&S.settings.people)||{})[uid]||null;
 const roles=()=>S.owner?["admin"]:((person(S.ME)||{}).roles||[]);
+/* technicians see every ticket in their countries on the second tab, and can acknowledge them */
+const isTech=()=>roles().includes("technician");
 const myCountries=()=>{ const p=person(S.ME); return p&&p.countries&&p.countries.length?p.countries:[defCountry()]; };
 function canTicket(c){ if(!S.canWrite||!S.ME) return false; const R=roles(); if(R.includes("admin")) return true; if(!TICKET_ROLES.some(r=>R.includes(r))) return false; return !c||myCountries().includes(c); }
 const nameOf=(uid,fb)=>S.names[uid]||((person(uid)||{}).name)||fb||"Someone";
@@ -138,11 +141,11 @@ function modSearch(m,q){ const f=flatComps(m); const by=Object.fromEntries(f.map
 function dutyAt(site){ return S.members.filter(x=>{ const d=x.duty; return d&&d.site===site&&d.since&&Date.now()-new Date(d.since)<=DUTY_HRS*36e5; }).map(x=>x.id); }
 const tkMachine=t=>t.woMachine||t.machineId;
 function tkStatus(t){
-  if(t.status==="New") return {k:"new",label:(t.reopened||[]).length?"Reopened · waiting for review":"Waiting for review"};
+  if(t.status==="New") return {k:"new",cls:t.ack?"work":"new",label:t.ack?"Acknowledged":(t.reopened||[]).length?"Reopened · waiting for review":"Waiting for review"};
   if(t.status==="Rejected") return {k:"rejected",label:"Not a machine fault"};
   if(t.status==="Closed") return {k:"closed",label:"Closed"};
   const w=t.woId?S.wos[t.woId]:null; const s=w?w.status:"Open";
-  if(s==="Completed") return {k:"fixed",label:"Fixed · please confirm"};
+  if(s==="Completed") return {k:"fixed",label:"Fixed"};
   if(s==="In progress") return {k:"work",label:"Being fixed"};
   if(s==="On hold") return {k:"work",label:"On hold"};
   return {k:"work",label:"Work order open"}; }
@@ -174,9 +177,10 @@ const countryNm=c=>{ const v=((S.settings&&S.settings.countries)||{})[c]; return
 function machinesForMe(){ const cs=myCountries(); return S.machines.filter(m=>isLive(m)&&m.site&&siteType(m.site)==="hub"&&cs.includes(mCountry(m))&&canTicket(mCountry(m))).sort((a,b)=>String(a.name).localeCompare(String(b.name))); }
 function render(){ keep();
   $("#tabRaise").classList.toggle("on",S.tab==="raise"); $("#tabMine").classList.toggle("on",S.tab==="mine");
-  const mine=S.tickets.filter(t=>t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME));
-  const act=mine.filter(t=>["new","work","fixed"].includes(tkStatus(t).k)).length;
-  $("#tabMine").textContent="My tickets"+(act?" ("+act+")":"");
+  const tech=isTech(), cs=myCountries();
+  const mine=tech?S.tickets.filter(t=>cs.includes(t.country)):S.tickets.filter(t=>t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME));
+  const act=mine.filter(t=>tech?tkStatus(t).k==="new"&&!t.ack:["new","work"].includes(tkStatus(t).k)).length;
+  $("#tabMine").textContent=(tech?"Tickets":"My tickets")+(act?" ("+act+")":"");
   if(S.tab==="mine") return renderMine(mine);
   if(S.done) return renderDone();
   renderRaise(); }
@@ -292,29 +296,31 @@ function renderDone(){ const d=S.done; $("#bar").hidden=true;
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn" id="dMine">My tickets</button><button class="btn primary" id="dNew">Raise another</button></div></div>`;
   $("#dNew").onclick=()=>{ S.done=null; render(); }; $("#dMine").onclick=()=>{ S.done=null; S.tab="mine"; loadWOs(); render(); }; }
 
-function renderMine(mine){ $("#bar").hidden=true;
-  const rows=mine.slice().sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,50);
-  $("#main").innerHTML=rows.length?rows.map(t=>{ const s=tkStatus(t); const m=M(tkMachine(t))||{name:tkMachine(t)}; const o=S.open[t.id];
-      return `<div class="card tkcard"><div class="row" style="justify-content:space-between"><span class="meta">${esc(t.id)} · ${ago(t.at)}</span><span class="pill ${s.k}">${esc(s.label)}</span></div>
-        <h3>${esc(m.name||tkMachine(t))}</h3>${o?"":`<div>${esc(tkTitle(t))}</div>`}
+function renderMine(mine){ $("#bar").hidden=true; const tech=isTech();
+  const rank=t=>{ const k=tkStatus(t).k; return k==="new"?(t.ack?1:0):k==="work"?2:3; };
+  const rows=mine.slice().sort((a,b)=>(tech?rank(a)-rank(b):0)||String(b.at).localeCompare(String(a.at))).slice(0,tech?80:50);
+  const head=tech?`<p class="meta" style="margin:2px 4px 10px">All tickets in ${esc(myCountries().map(countryNm).join(", "))}, newest first, those waiting for someone at the top. Press <b>Acknowledge</b> so the person who raised it knows you're on it.</p>`:"";
+  $("#main").innerHTML=head+(rows.length?rows.map(t=>{ const s=tkStatus(t); const m=M(tkMachine(t))||{name:tkMachine(t)}; const o=S.open[t.id];
+      return `<div class="card tkcard"><div class="row" style="justify-content:space-between"><span class="meta">${esc(t.id)} · ${ago(t.at)}</span><span class="pill ${s.cls||s.k}">${esc(s.label)}</span></div>
+        <h3>${esc(m.name||tkMachine(t))}</h3>${tech?`<div class="meta">${esc(m.site||t.site||"")}${t.module?" · "+esc(t.module):""} · raised by ${esc(t.raisedName||nameOf(t.raisedBy))}</div>`:""}${o?"":`<div>${esc(tkTitle(t))}</div>`}
+        ${t.ack?`<div class="ackline">✋ Acknowledged by <b>${esc(t.ack.name||nameOf(t.ack.by))}</b> · ${ago(t.ack.at)}</div>`:""}
         ${o?`<div class="meta" style="margin-top:8px">${esc(m.id||"")}${t.module?" · "+esc(t.module):""} · ${esc((TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1])}${t.errCode?" · "+esc(t.errCode):""}${t.contact?" · at "+esc(t.contact):""}</div>
           <p style="white-space:pre-wrap;margin:8px 0">${esc(t.desc)}</p>
           ${(t.photos||[]).length?`<div class="photos">${t.photos.map(p=>`<a class="ph" href="/api/blob/${esc(p)}" target="_blank" rel="noopener"><img src="/api/blob/${esc(p)}" alt="" loading="lazy"></a>`).join("")}</div>`:""}
           ${(t.reports||[]).length?`<p class="meta">${t.reports.length} more report${t.reports.length>1?"s":""} added</p>`:""}
           ${t.woId?`<p class="meta">Work order ${esc(t.woId)}${S.wos[t.woId]&&S.wos[t.woId].assignee?" · "+esc(S.wos[t.woId].assignee):""}</p>`:""}
           ${t.status==="Rejected"&&t.reject?`<p class="meta">Closed as not a machine fault: ${esc(t.reject.reason||"")}${t.reject.note?" · "+esc(t.reject.note):""}</p>`:""}`:""}
-        ${s.k==="fixed"&&(t.raisedBy===S.ME||canTicket(t.country))?`<p style="margin:10px 0 6px">Maintenance marked this fixed. Is the machine working?</p><div class="row" style="flex-wrap:wrap"><button class="btn" data-reo="${esc(t.id)}">Still a problem</button><button class="btn primary" data-close="${esc(t.id)}">Machine OK: close</button></div>`:""}
+        ${tech&&!t.ack&&["new","work"].includes(s.k)?`<button class="btn primary" data-ack="${esc(t.id)}" style="margin-top:10px;width:100%">✋ Acknowledge</button>`:""}
         <button class="btn sm" data-more="${esc(t.id)}" style="margin-top:10px">${o?"Less":"Details"}</button></div>`; }).join("")
-    :`<div class="card center">You haven't raised any tickets yet.</div>`;
+    :`<div class="card center">${tech?"No tickets in your countries yet.":"You haven't raised any tickets yet."}</div>`);
   document.querySelectorAll("[data-more]").forEach(b=>b.onclick=()=>{ S.open[b.dataset.more]=!S.open[b.dataset.more]; render(); });
-  document.querySelectorAll("[data-close]").forEach(b=>b.onclick=async()=>{ b.disabled=true; const id=b.dataset.close;
-    if(await write("tickets/"+id,{status:"Closed",closed:{by:S.ME,at:new Date().toISOString()}},"update",id+" closed")){ toast(id+" closed. Thanks for confirming."); const t=S.tickets.find(x=>x.id===id); if(t) Object.assign(t,{status:"Closed"}); render(); } else b.disabled=false; });
-  document.querySelectorAll("[data-reo]").forEach(b=>b.onclick=async()=>{ const id=b.dataset.reo; const t=S.tickets.find(x=>x.id===id); if(!t) return;
-    const note=(prompt("What's still wrong? The ticket goes back to the engineer on duty for review.")||"").trim(); if(!note){ toast("Say what's still wrong to reopen the ticket"); return; }
-    if(await write("tickets/"+id,{status:"New",reopened:[...(t.reopened||[]),{by:S.ME,at:new Date().toISOString(),note,woId:t.woId||null,review:t.review||null}],woId:null,review:null},"update",id+" reopened and sent back for review")){ toast(id+" reopened and sent back for review"); Object.assign(t,{status:"New",woId:null}); render(); } }); }
+  document.querySelectorAll("[data-ack]").forEach(b=>b.onclick=async()=>{ b.disabled=true; const id=b.dataset.ack; const tk=S.tickets.find(x=>x.id===id); if(!tk) return;
+    if(tk.ack){ toast("Already acknowledged by "+(tk.ack.name||nameOf(tk.ack.by))); render(); return; }
+    const ack={by:S.ME,name:S.myName,at:new Date().toISOString()};
+    if(await write("tickets/"+id,{ack},"update",id+" acknowledged")){ tk.ack=ack; toast(id+" acknowledged. "+(tk.raisedName||nameOf(tk.raisedBy))+" will see it."); render(); } else b.disabled=false; }); }
 
 /* work orders are only read one by one, for the tickets on "My tickets" (the full list is large) */
-async function loadWOs(){ const ids=[...new Set(S.tickets.filter(t=>(t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME))&&t.woId&&!["Closed","Rejected","New"].includes(t.status)).map(t=>t.woId))].filter(id=>!(id in S.wos)).slice(0,40);
+async function loadWOs(){ const cs=myCountries(); const ids=[...new Set(S.tickets.filter(t=>(isTech()?cs.includes(t.country):(t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME)))&&t.woId&&!["Closed","Rejected","New"].includes(t.status)).map(t=>t.woId))].filter(id=>!(id in S.wos)).slice(0,40);
   if(!ids.length) return; await Promise.all(ids.map(async id=>{ try{ const s=await S.db.doc("workorders/"+id).get(); S.wos[id]=s.exists?s.data():null; }catch(e){} })); if(S.tab==="mine") render(); }
 async function loadNames(ids){ ids=[...new Set(ids)].filter(i=>i&&!(i in S.names)); if(!ids.length||!S.user) return; try{ const ps=await S.user.profiles(ids); ids.forEach(i=>{ const n=ps&&ps[i]&&ps[i].name; S.names[i]=n||""; }); render(); }catch(e){} }
 

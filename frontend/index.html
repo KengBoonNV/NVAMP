@@ -635,11 +635,11 @@ const tkMachine = t => t.woMachine||t.machineId;
 const tkInScope = t => { const m=M(tkMachine(t))||M(t.machineId); return m?inSite(m):inCountry(t.country); };
 const tkWO = t => t.woId?D.wos.find(w=>w.id===t.woId):null;
 function tkStatus(t){
-  if(t.status==="New") return {k:"new",cls:"s-serious",label:(t.reopened||[]).length?"Reopened · waiting for review":"Waiting for review"};
+  if(t.status==="New") return {k:"new",cls:"s-serious",label:t.ack?"Acknowledged · "+(t.ack.name||nameOf(t.ack.by)):(t.reopened||[]).length?"Reopened · waiting for review":"Waiting for review"};
   if(t.status==="Rejected") return {k:"rejected",cls:"s-mute",label:"Not a machine fault"};
   if(t.status==="Closed") return {k:"closed",cls:"s-good",label:"Closed"};
   const w=tkWO(t); const s=w?w.status:"Open";
-  if(s==="Completed") return {k:"fixed",cls:"s-good",label:"Fixed · please confirm"};
+  if(s==="Completed") return {k:"fixed",cls:"s-good",label:"Fixed"};
   if(s==="In progress") return {k:"work",cls:"s-warn",label:"Being fixed"};
   if(s==="On hold") return {k:"work",cls:"s-mute",label:"On hold"};
   return {k:"work",cls:"s-info",label:"Work order open"}; }
@@ -860,7 +860,7 @@ function ticketDetail(id){ const t=D.tickets.find(x=>x.id===id); if(!t) return; 
   modal(`<h3>${esc(t.id)} · ${esc(tkTitle(t))}</h3><div style="margin:-4px 0 10px">${pill(s.cls,s.label)}</div>
   <div class="kvgrid"><div>Machine reported</div><div>${esc(m.name)} <span class="small muted">${esc(t.machineId)}</span>${t.module?` › ${esc(compLabel(m,t.module))}`:""}${moved?`<div class="small s-info">Corrected by the engineer to ${esc(t.woMachine)}${t.woModule?" › "+esc(compLabel(M(t.woMachine)||{},t.woModule)):""}</div>`:""}</div>
   <div>Machine state</div><div>${mStatus(t.state)}</div>
-  <div>Raised</div><div>${esc(t.raisedName||nameOf(t.raisedBy))} · ${fmtT(t.at)} <span class="small muted">(${ago(t.at)})</span>${t.contact?`<div class="small muted">Location: ${esc(t.contact)}</div>`:""}</div>
+  <div>Raised</div><div>${esc(t.raisedName||nameOf(t.raisedBy))} · ${fmtT(t.at)} <span class="small muted">(${ago(t.at)})</span>${t.contact?`<div class="small muted">Location: ${esc(t.contact)}</div>`:""}</div>${t.ack?`<div>Acknowledged</div><div>${esc(t.ack.name||nameOf(t.ack.by))} · ${fmtT(t.ack.at)} <span class="small muted">(${ago(t.ack.at)}, from the phone page)</span></div>`:""}
   ${t.errCode?`<div>Error code</div><div>${esc(t.errCode)}</div>`:""}
   <div>What's wrong</div><div style="white-space:pre-line">${esc(t.desc||"")}</div></div>
   ${phs(t.photos)}
