@@ -297,6 +297,26 @@ function renderDone(){ const d=S.done; $("#bar").hidden=true;
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn" id="dMine">My tickets</button><button class="btn primary" id="dNew">Raise another</button></div></div>`;
   $("#dNew").onclick=()=>{ S.done=null; render(); }; $("#dMine").onclick=()=>{ S.done=null; S.tab="mine"; loadWOs(); render(); }; }
 
+/* A "Down" ticket, once acknowledged, marks what's down, the same rule as the full app's work order form:
+   a bottom-level module -> that module is Down (a machine on automatic status then follows its modules);
+   no module / a group -> the whole machine is Down, unless its status follows its modules (then it's left as is).
+   A machine under Maintenance (work in progress) keeps that status. Returns a short message, or "". */
+async function markDownFromTicket(tk,woId){
+  if(tk.state!=="Down") return ""; const m=M(tk.woMachine||tk.machineId); if(!m) return "";
+  const t=new Date().toISOString(), note="Ticket "+tk.id+": "+tkTitle(tk)+(woId?" · "+woId:""), code=tk.woModule||tk.module||"";
+  const f=flatComps(m), c=code?f.find(x=>x.code===code):null, leaf=c&&!((c.node&&c.node.children)||[]).length, auto=!!m.rollup&&m.statusMode!=="manual";
+  const ev=e=>S.db.collection("events").add(JSON.parse(JSON.stringify(Object.assign({t,machineId:m.id,note,byId:S.ME,byName:S.myName,woId:woId||null},e)))).catch(()=>{});
+  if(leaf){ const entry={status:"Down",note,since:t,by:S.ME}; const upd={compStatus:{[code]:entry}}; let msg=code+" set to Down";
+    if(auto&&m.status!=="Maintenance"){ const cs=Object.assign({},m.compStatus||{},{[code]:entry}); const down=[],deg=[];
+      f.filter(x=>!((x.node&&x.node.children)||[]).length).forEach(x=>{ const st=((cs[x.code])||{}).status||"Running"; if(st==="Running") return; let r=x; while(r&&r.parent) r=f.find(y=>y.code===r.parent); const crit=!(r&&r.node&&r.node.critical===false);
+        if(st==="Down"&&crit) down.push(x.code+" down"); else deg.push(x.code+(st==="Down"?" down":" running with issues")); });
+      const ns=down.length?"Down":deg.length?"Degraded":"Running", reason=[...down,...deg].join(", ");
+      upd.note=reason?"Auto: "+reason:""; if(ns!==m.status){ upd.status=ns; upd.statusSince=t; upd.updatedBy=S.ME; msg+=" · "+m.name+" now "+(ns==="Degraded"?"running with issues":ns); } }
+    if(!await write("machines/"+m.id,upd,"update",msg+" (ticket "+tk.id+")")) return "";
+    await ev({component:code,status:"Down"}); if(upd.status) await ev({status:upd.status,note:"Auto: "+(upd.note||"").replace(/^Auto: /,"")}); return msg; }
+  if(auto) return ""; if(m.status==="Down"||m.status==="Maintenance") return "";
+  if(!await write("machines/"+m.id,{status:"Down",note,statusSince:t,updatedBy:S.ME},"update",m.name+" set to Down (ticket "+tk.id+")")) return "";
+  await ev({status:"Down"}); return m.name+" set to Down"; }
 function renderMine(mine){ $("#bar").hidden=true; const tech=isTech();
   const rank=t=>{ const k=tkStatus(t).k; return k==="new"?(t.ack?1:0):k==="work"?2:3; };
   const rows=mine.slice().sort((a,b)=>(tech?rank(a)-rank(b):0)||String(b.at).localeCompare(String(a.at))).slice(0,tech?80:50);
@@ -311,7 +331,7 @@ function renderMine(mine){ $("#bar").hidden=true; const tech=isTech();
           ${(t.reports||[]).length?`<p class="meta">${t.reports.length} more report${t.reports.length>1?"s":""} added</p>`:""}
           ${t.woId?`<p class="meta">Work order ${esc(t.woId)}${S.wos[t.woId]&&S.wos[t.woId].assignee?" · "+esc(S.wos[t.woId].assignee):""}</p>`:""}
           ${t.status==="Rejected"&&t.reject?`<p class="meta">Closed as not a machine fault: ${esc(t.reject.reason||"")}${t.reject.note?" · "+esc(t.reject.note):""}</p>`:""}`:""}
-        ${tech&&!t.ack&&t.status==="New"?`<button class="btn primary" data-ack="${esc(t.id)}" style="margin-top:10px;width:100%">✋ Acknowledge</button><div class="meta" style="margin-top:4px;text-align:center">Opens a corrective work order${isTechnician()?" assigned to you":""}</div>`:""}
+        ${tech&&!t.ack&&t.status==="New"?`<button class="btn primary" data-ack="${esc(t.id)}" style="margin-top:10px;width:100%">✋ Acknowledge</button><div class="meta" style="margin-top:4px;text-align:center">Opens a corrective work order${isTechnician()?" assigned to you":""}${t.state==="Down"&&(t.module||!(m.rollup&&m.statusMode!=="manual"))?` and marks ${t.module?esc(t.module):"the machine"} Down`:""}</div>`:""}
         <button class="btn sm" data-more="${esc(t.id)}" style="margin-top:10px">${o?"Less":"Details"}</button></div>`; }).join("")
     :`<div class="card center">${tech?"No tickets in your countries yet.":"You haven't raised any tickets yet."}</div>`);
   document.querySelectorAll("[data-more]").forEach(b=>b.onclick=()=>{ S.open[b.dataset.more]=!S.open[b.dataset.more]; render(); });
@@ -329,7 +349,8 @@ function renderMine(mine){ $("#bar").hidden=true; const tech=isTech();
     const ack={by:S.ME,name:S.myName,at:now,woId};
     const upd={ack,status:"Accepted",woId,woMachine:w.machineId,woModule:w.component,review:{by:S.ME,at:now,how:"wo"}};
     if(await write("tickets/"+id,upd,"update",id+" acknowledged · "+woId+" opened")){ Object.assign(tk,upd); S.wos[woId]=w;
-      toast(id+" acknowledged · work order "+woId+(mine?" assigned to you":" opened")+". "+(tk.raisedName||nameOf(tk.raisedBy))+" will see it."); render(); }
+      const dm=await markDownFromTicket(tk,woId);
+      toast(id+" acknowledged · work order "+woId+(mine?" assigned to you":" opened")+(dm?" · "+dm:"")+". "+(tk.raisedName||nameOf(tk.raisedBy))+" will see it."); render(); }
     else { b.disabled=false; b.textContent="✋ Acknowledge"; toast("Work order "+woId+" was opened but the ticket wasn't updated. Link them in the full app."); } }); }
 
 /* work orders are only read one by one, for the tickets on "My tickets" (the full list is large) */
