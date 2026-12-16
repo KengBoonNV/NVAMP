@@ -811,7 +811,7 @@ const qrSvg = (text, px=200) => { const q=qrMatrix(text), n=q.size+8; let d="";
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" width="${px}" height="${px}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="${n}" height="${n}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`; };
 
 /* "Raise on phone": link + QR code for the phone page (/ticket), and a printable QR sticker for one machine (/ticket?m=<id>) */
-const phoneTicketUrl = mid => location.origin+"/ticket"+(mid?"?m="+encodeURIComponent(mid):"");
+const phoneTicketUrl = (mid,mod) => location.origin+"/ticket"+(mid?"?m="+encodeURIComponent(mid)+(mod?"&mod="+encodeURIComponent(mod):""):"");
 function phoneTicketQR(){
   const ms=liveMachines().slice().sort((a,b)=>String(a.site).localeCompare(String(b.site))||String(a.name).localeCompare(String(b.name)));
   const sites=[...new Set(ms.map(m=>m.site||"Other"))];
@@ -822,17 +822,22 @@ function phoneTicketQR(){
     <div style="flex:1;min-width:220px"><div class="small muted">Phone ticket page</div><div style="word-break:break-all;margin:4px 0 10px"><a href="${esc(phoneTicketUrl())}" target="_blank" rel="noopener">${esc(phoneTicketUrl())}</a></div>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn sm" id="qCopy">Copy link</button><button class="btn sm" id="qPrint">Print poster</button></div>
       <p class="small muted" style="margin-top:10px">Tip: on the phone, use the browser's <b>Add to Home Screen</b> for an app-style icon.</p></div></div>
-  <h3 style="margin-top:16px">QR sticker for one machine</h3>
-  <p class="small muted">Scanning it opens the ticket form for that machine straight away.</p>
+  <h3 style="margin-top:16px">QR sticker for a machine or module</h3>
+  <p class="small muted">Scanning it opens the ticket form for that machine, with the module already filled in if you pick one.</p>
   ${ms.length?`<select id="qM" style="width:100%"><option value="">Choose a machine…</option>${sites.map(st=>`<optgroup label="${esc(st)}">${ms.filter(m=>(m.site||"Other")===st).map(m=>`<option value="${esc(m.id)}">${esc(m.name)} · ${esc(m.id)}</option>`).join("")}</optgroup>`).join("")}</select><div id="qMout"></div>`:`<p class="small muted">No machines in the current country / site selection.</p>`}
   <div class="actions"><button class="btn" data-close>Close</button></div>`, md=>{
     const printQR=(title,sub,url)=>{ const w=window.open("","_blank"); if(!w){ toast("Allow pop-ups to print"); return; }
       w.document.write(`<!doctype html><title>${esc(title)}</title><style>body{font-family:system-ui,sans-serif;text-align:center;margin:40px}h1{font-size:28px;margin:0 0 6px}p{margin:4px 0;color:#333}.u{font-size:12px;color:#666;word-break:break-all}svg{width:320px;height:320px;margin:18px 0}</style><h1>${esc(title)}</h1><p>${esc(sub)}</p>${qrSvg(url,320)}<p><b>Scan with your phone camera</b>, sign in with your Ninja Van Google account</p><p class="u">${esc(url)}</p><script>onload=()=>{print();}<\/script>`); w.document.close(); };
     md.querySelector("#qCopy").onclick=()=>copy(phoneTicketUrl());
     md.querySelector("#qPrint").onclick=()=>printQR("Machine problem? Raise a ticket","NVAMP · report it to maintenance from your phone",phoneTicketUrl());
-    const sel=md.querySelector("#qM"); if(sel) sel.onchange=()=>{ const out=md.querySelector("#qMout"); const m=M(sel.value); if(!m){ out.innerHTML=""; return; } const u=phoneTicketUrl(m.id);
-      out.innerHTML=`<div class="row" style="gap:18px;align-items:center;flex-wrap:wrap;margin-top:10px"><div style="border:1px solid var(--border);border-radius:10px;padding:6px;background:#fff;line-height:0">${qrSvg(u,150)}</div><div style="flex:1;min-width:200px"><b>${esc(m.name)}</b><div class="small muted">${esc(m.id)}${m.site?" · "+esc(m.site):""}</div><div class="small" style="word-break:break-all;margin:6px 0 8px">${esc(u)}</div><div class="row" style="gap:8px"><button class="btn sm" id="qMcopy">Copy link</button><button class="btn sm" id="qMprint">Print sticker</button></div></div></div>`;
-      out.querySelector("#qMcopy").onclick=()=>copy(u); out.querySelector("#qMprint").onclick=()=>printQR(m.name,"Problem with this machine? Scan to raise a ticket · "+m.id,u); };
+    const sel=md.querySelector("#qM"); let mod="";
+    const drawM=()=>{ const out=md.querySelector("#qMout"); const m=M(sel.value); if(!m){ out.innerHTML=""; return; }
+      const comps=flatComps(m); if(mod&&!comps.some(c=>c.code===mod)) mod=""; const u=phoneTicketUrl(m.id,mod); const ml=mod?compLabel(m,mod):"";
+      out.innerHTML=`${comps.length?`<label style="display:block;margin-top:10px">Module <span class="small muted">optional · ${comps.length} on this machine</span><select id="qMod" style="width:100%"><option value="">Whole machine (no module)</option>${comps.map(c=>`<option value="${esc(c.code)}" ${c.code===mod?"selected":""}>${"  ".repeat(c.depth||0)}${esc(c.code)}${c.name&&c.name!==c.code?" · "+esc(c.name):""}</option>`).join("")}</select></label>`:""}
+      <div class="row" style="gap:18px;align-items:center;flex-wrap:wrap;margin-top:10px"><div style="border:1px solid var(--border);border-radius:10px;padding:6px;background:#fff;line-height:0">${qrSvg(u,150)}</div><div style="flex:1;min-width:200px"><b>${esc(m.name)}</b>${mod?`<div><b>${esc(ml)}</b></div>`:""}<div class="small muted">${esc(m.id)}${m.site?" · "+esc(m.site):""}</div><div class="small" style="word-break:break-all;margin:6px 0 8px">${esc(u)}</div><div class="row" style="gap:8px"><button class="btn sm" id="qMcopy">Copy link</button><button class="btn sm" id="qMprint">Print sticker</button></div></div></div>`;
+      const ms2=out.querySelector("#qMod"); if(ms2) ms2.onchange=()=>{ mod=ms2.value; drawM(); };
+      out.querySelector("#qMcopy").onclick=()=>copy(u); out.querySelector("#qMprint").onclick=()=>printQR(mod?m.name+" · "+mod:m.name,(mod?ml+" · ":"")+"Problem here? Scan to raise a ticket · "+m.id,u); };
+    if(sel) sel.onchange=()=>{ mod=""; drawM(); };
   });
 }
 function ticketDetail(id){ const t=D.tickets.find(x=>x.id===id); if(!t) return; const s=tkStatus(t); const m=M(t.machineId)||{id:t.machineId,name:t.machineId}; const w=tkWO(t);

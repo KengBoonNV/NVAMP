@@ -109,7 +109,7 @@ const S={ db:null, user:null, assets:null, ME:null, myName:"", owner:false, canW
   settings:null, machines:[], tickets:[], members:[], wos:{}, names:{},
   tab:"raise", site:"", mid:"", mod:"", st:"", addTo:null, photos:[], uploading:0, done:null, open:{} };
 S.step="where"; try{ const w=JSON.parse(localStorage.getItem("nvamp-m-where")||"null"); if(w){ S.ctry=w.c||""; S.site=w.site||""; S.op=w.op||""; } }catch(e){}
-const P=new URLSearchParams(location.search); const PRE_M=P.get("m")||P.get("machine")||"";
+const P=new URLSearchParams(location.search); const PRE_M=P.get("m")||P.get("machine")||"", PRE_MOD=P.get("mod")||""; /* ?m=<machine id>&mod=<module code> from a QR sticker */
 if(P.get("tab")==="mine") S.tab="mine";
 
 const $=s=>document.querySelector(s);
@@ -329,7 +329,7 @@ async function loadNames(ids){ ids=[...new Set(ids)].filter(i=>i&&!(i in S.names
   $("#who").innerHTML=`${esc(S.myName)}<br><a href="/#tickets">Full NVAMP</a>`;
   const got=new Set(); let started=false;
   const busyTyping=()=>S.tab==="raise"&&!!document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-  const arrived=(k,after)=>{ got.add(k); if(!started){ if(got.size<4) return; started=true; if(PRE_M){ const pm=machinesForMe().find(x=>x.id===PRE_M); if(pm){ Object.assign(S,{ctry:mCountry(pm),site:pm.site,op:pm.operation||"",step:"machine",mid:PRE_M}); } else if(M(PRE_M)) setTimeout(()=>toast("That machine isn't at a hub in your countries, so pick one from the list"),300); } render(); loadWOs(); return; } if(after) after(); if(!busyTyping()) render(); };
+  const arrived=(k,after)=>{ got.add(k); if(!started){ if(got.size<4) return; started=true; if(PRE_M){ const pm=machinesForMe().find(x=>x.id===PRE_M); if(pm){ Object.assign(S,{ctry:mCountry(pm),site:pm.site,op:pm.operation||"",step:"machine",mid:PRE_M}); if(PRE_MOD){ if(flatComps(pm).some(c=>c.code===PRE_MOD)) S.mod=PRE_MOD; else setTimeout(()=>toast("Module "+PRE_MOD+" isn't on "+pm.name+" any more, so pick the part from the list"),300); } } else if(M(PRE_M)) setTimeout(()=>toast("That machine isn't at a hub in your countries, so pick one from the list"),300); } render(); loadWOs(); return; } if(after) after(); if(!busyTyping()) render(); };
   const fail=k=>e=>{ if(e&&e.code==="revoked"){ $("#main").innerHTML=`<div class="card">You've been signed out. <a href="/ticket.html">Reload</a> to sign in again.</div>`; return; } arrived(k); };
   S.db.doc("settings/app").onSnapshot(s=>{ S.settings=s.exists?s.data():{}; arrived("s"); },fail("s"));
   S.db.collection("machines").onSnapshot(q=>{ S.machines=q.docs.map(d=>Object.assign({id:d.id},d.data())); arrived("m"); },fail("m"));
