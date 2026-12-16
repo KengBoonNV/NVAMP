@@ -32,6 +32,9 @@
   textarea { min-height:110px; resize:vertical; }
   input:focus, select:focus, textarea:focus { outline:2px solid var(--info); outline-offset:0; }
   .row { display:flex; gap:8px; align-items:center; }
+  /* module list: sized to the visible screen (dvh shrinks when the phone keyboard opens) and scrolls on its own */
+  #modl { max-height:min(52vh,420px); max-height:min(52dvh,420px); min-height:0; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; touch-action:pan-y; }
+  .list .more { padding:8px 12px; font-size:13px; color:var(--muted); border-top:1px solid var(--border); }
   .list { margin-top:8px; border:1px solid var(--border); border-radius:10px; overflow:hidden; max-height:calc(100vh - 290px); min-height:200px; overflow-y:auto; }
   .list button { display:block; width:100%; text-align:left; background:var(--card); color:var(--fg); border:0; border-bottom:1px solid var(--border); padding:12px; font:inherit; }
   .list button:last-child { border-bottom:0; }
@@ -253,11 +256,11 @@ function renderRaise(){ const main=$("#main"), bar=$("#bar");
   $("#chg").onclick=()=>{ keep(); S.mid=""; S.mod=""; S.addTo=null; render(); };
   const mx=$("#modx"); if(mx) mx.onclick=()=>{ keep(); S.mod=""; render(); setTimeout(()=>{ const i=$("#modq"); if(i) i.focus(); },0); };
   const mq=$("#modq"); if(mq){ const ml=$("#modl");
-    const draw=()=>{ const q=mq.value.trim(); const rows=modSearch(m,q).slice(0,40);
-      ml.innerHTML=rows.length?rows.map(r=>`<button data-mc="${esc(r.c.code)}" style="padding-left:${12+(q?0:r.c.depth*14)}px"><b>${esc(r.c.code)}</b> ${esc(r.c.code!==r.c.name?r.c.name:"")}${r.p&&q?`<span class="sub">${esc(r.p.name)}</span>`:""}</button>`).join("")
+    const draw=()=>{ const q=mq.value.trim(); const all=modSearch(m,q); const rows=all.slice(0,400);
+      ml.innerHTML=rows.length?rows.map(r=>`<button data-mc="${esc(r.c.code)}" style="padding-left:${12+(q?0:r.c.depth*14)}px"><b>${esc(r.c.code)}</b> ${esc(r.c.code!==r.c.name?r.c.name:"")}${r.p&&q?`<span class="sub">${esc(r.p.name)}</span>`:""}</button>`).join("")+`<div class="more">${q?all.length+" match"+(all.length===1?"":"es"):all.length+" modules. Scroll, or type a number or name to narrow."}</div>`
         :`<div style="padding:12px" class="meta">No module matches "${esc(q)}". Check the number on the machine label, or leave this blank.</div>`;
       ml.hidden=false; ml.querySelectorAll("[data-mc]").forEach(b=>b.onclick=()=>{ keep(); S.mod=b.dataset.mc; render(); }); };
-    mq.oninput=draw; mq.onfocus=draw; }
+    mq.oninput=draw; mq.onfocus=()=>{ draw(); setTimeout(()=>mq.scrollIntoView({block:"start",behavior:"smooth"}),250); }; }
   document.querySelectorAll("[data-addto]").forEach(b=>b.onclick=()=>{ keep(); S.addTo=S.addTo===b.dataset.addto?null:b.dataset.addto; render(); });
   document.querySelectorAll('[name="st"]').forEach(i=>i.onchange=()=>{ keep(); S.st=i.value; render(); });
   document.querySelectorAll("[data-rmp]").forEach(b=>b.onclick=()=>{ keep(); S.photos.splice(+b.dataset.rmp,1); render(); });
