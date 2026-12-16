@@ -113,7 +113,6 @@ async def _send(store, tid: str, t: dict, text_for, base_url: str) -> None:
         log.warning("Google Chat alert for %s failed: %s", tid, e.__class__.__name__)
 
 
-PRIORITY = {"Down": "Critical", "Degraded": "High"}
 STATE_TXT = {"Down": "🔴 Down / stopped", "Degraded": "🟠 Running with issues", "Running": "🟢 Running, something isn't right"}
 
 
@@ -144,8 +143,7 @@ def _new_ticket_card(tid: str, name: str, link: str, t: dict) -> dict:
     lines = [
         row("🎫", "Ticket", f"<b>{_esc(tid)}</b>"),
         row("👤", "Reporter", _esc(t.get("raisedName") or t.get("raisedBy"))),
-        row("🔢", "Priority", (red if t.get("state") == "Down" else str)(PRIORITY.get(t.get("state"), "Medium"))),
-        row("⚙️", "Machine status", _esc(STATE_TXT.get(t.get("state"), t.get("state")))),
+        row("⚙️", "Machine status", (red if t.get("state") == "Down" else str)(_esc(STATE_TXT.get(t.get("state"), t.get("state"))))),
         row("🏴", "Location", _esc(" · ".join(x for x in [t.get("site"), m.get("operation"), t.get("countryName")] if x))),
         row("🏭", "Machine", f"{_esc(name)} <i>({_esc(m.get('id'))})</i>"),
         row("🧩", "Component", _esc(mod_txt)),
