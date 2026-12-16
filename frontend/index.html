@@ -666,7 +666,6 @@ function raiseTicket(pre={}){ if(!guard("ticket")) return;
     <div class="full"><div class="small" style="color:var(--text-2);margin-bottom:4px">Is the machine running?</div><div class="tkst">${TK_STATE.map(([k,l,d])=>`<label data-st="${k}"><input type="radio" name="tst" value="${k}"><span><b>${statusIcon[k]} ${l}</b><br><span class="small muted">${d}</span></span></label>`).join("")}</div></div>
     <label class="full">What's wrong?<textarea name="tdesc" rows="4" placeholder="Describe what you see, hear or what the screen shows. e.g. Parcels jam at the induction belt every few minutes since 10am"></textarea></label>
     <label>Error code or alarm on screen <span class="dzhint">if any</span><input name="terr" placeholder="e.g. E-104"></label>
-    <label>Where are you at <span class="dzhint">optional, so maintenance can find you</span><input name="tcon" placeholder="e.g. Induction area, near chute 12"></label>
     <div class="full"><div class="small" style="color:var(--text-2);margin-bottom:4px">Photos <span class="muted">optional, up to 6. Choose, take, or drag them here.</span></div><div class="gph" id="tkPhs"><label class="add">+ Add photos<input type="file" accept="image/*" multiple id="tkPh"></label></div></div>
   </div>
   <p class="small" id="tkWho"></p>
@@ -708,7 +707,7 @@ function raiseTicket(pre={}){ if(!guard("ticket")) return;
       const desc=val(md,"tdesc"); if(desc.length<5){ toast("Describe what's wrong in a few words"); return; }
       if(mq.value.trim()&&!modSel.value){ toast("Pick the module from the list, or clear the module box if you're not sure"); mq.focus(); return; }
       if(!guard("ticket",m.country)) return;
-      const now=new Date().toISOString(); const rep={by:ME,name:personName(ME),at:now,state:st,desc,errCode:val(md,"terr"),contact:val(md,"tcon"),photos:photos.slice(),module:val(md,"tmod")||null};
+      const now=new Date().toISOString(); const rep={by:ME,name:personName(ME),at:now,state:st,desc,errCode:val(md,"terr"),contact:"",photos:photos.slice(),module:val(md,"tmod")||null};
       if(addTo){ const t=D.tickets.find(x=>x.id===addTo); if(!t){ toast("That ticket has changed. Try again."); return; }
         if(await save([updDoc("tickets/"+t.id,{reports:[...(t.reports||[]),rep]})],"Your report was added to "+t.id)){ closeModal(); go("tickets"); } return; }
       const id=genId("TK"); const od=onDutyAt(m.site);
