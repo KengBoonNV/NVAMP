@@ -77,6 +77,19 @@
   .pill.fixed, .pill.closed { background:color-mix(in srgb,var(--good) 16%,var(--card)); color:var(--good); }
   .tkcard h3 { font-size:16px; margin:4px 0; }
   .tkcard.focus { outline:3px solid #f59e0b; outline-offset:-1px; }
+  .tkcard.op-core { border:2px solid var(--crit); }
+  .tkcard.op-cold { border:2px solid var(--info); }
+  .tags { display:flex; gap:5px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
+  .mst { display:inline-block; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; color:#fff; }
+  .mst.Running { background:var(--good); } .mst.Degraded { background:var(--warn); } .mst.Down { background:var(--crit); }
+  .fbar { display:flex; gap:8px; align-items:center; justify-content:space-between; margin:2px 2px 10px; }
+  .fpanel .grp { font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; margin:10px 0 6px; }
+  .fpanel .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .fpanel .chips label { display:inline-flex; align-items:center; gap:6px; padding:7px 10px; border:1px solid var(--border); border-radius:999px; background:var(--card); font-size:14px; }
+  .fpanel .chips label.on { background:var(--info); border-color:var(--info); color:#fff; }
+  .fpanel .chips input { display:none; }
+  .legend { display:flex; gap:12px; font-size:12px; color:var(--muted); margin:0 4px 10px; }
+  .legend i { display:inline-block; width:12px; height:12px; border-radius:3px; vertical-align:-2px; margin-right:4px; }
   .ackline { margin-top:8px; padding:6px 10px; border-radius:8px; font-size:13px; background:color-mix(in srgb,var(--good) 12%,var(--card)); }
   .meta { color:var(--muted); font-size:13px; }
   .center { text-align:center; }
@@ -90,7 +103,7 @@
 <body>
 <header>
   <div class="top"><h1>NVAMP · Tickets</h1><div class="who" id="who"></div></div>
-  <nav><button id="tabRaise" class="on">Raise a ticket</button><button id="tabMine">My tickets</button></nav>
+  <nav><button id="tabRaise" class="on">Raise a ticket</button><button id="tabMine">Tickets</button></nav>
 </header>
 <main id="main"><div class="card center">Loading…</div></main>
 <div class="submitbar" id="bar" hidden><button class="btn primary" id="go">Raise ticket</button></div>
@@ -153,6 +166,18 @@ function tkStatus(t){
   if(s==="In progress") return {k:"work",label:"Being fixed"};
   if(s==="On hold") return {k:"work",label:"On hold"};
   return {k:"work",label:"Work order open"}; }
+/* filter buckets for the Tickets tab */
+const TK_BUCKETS=[["waiting","Waiting for review"],["ack","Acknowledged"],["work","Being fixed / work order open"],["fixed","Fixed"],["closed","Closed / not a fault"]];
+function tkBucket(t){ const k=tkStatus(t).k; return k==="new"?(t.ack?"ack":"waiting"):k==="work"?"work":k==="fixed"?"fixed":"closed"; }
+const tkOp=t=>{ const m=M(tkMachine(t)); return (m&&m.operation)||""; };
+const tkHub=t=>t.site||((M(tkMachine(t))||{}).site)||"";
+/* personal filter, kept on this phone per signed-in person: empty list = show all */
+function loadFlt(){ try{ const v=JSON.parse(localStorage.getItem("nvamp-m-tkfilter:"+S.ME)||"null"); if(v&&typeof v==="object") return {hubs:v.hubs||[],ops:v.ops||[],st:v.st||[],mine:!!v.mine}; }catch(e){} return {hubs:[],ops:[],st:[],mine:false}; }
+function saveFlt(){ try{ localStorage.setItem("nvamp-m-tkfilter:"+S.ME,JSON.stringify(S.flt)); }catch(e){} }
+const fltCount=f=>(f.hubs.length?1:0)+(f.ops.length?1:0)+(f.st.length?1:0)+(f.mine?1:0);
+const isMineTk=t=>t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME);
+function passFlt(t){ const f=S.flt; if(f.mine&&!isMineTk(t)) return false; if(f.hubs.length&&!f.hubs.includes(tkHub(t))) return false;
+  if(f.ops.length){ const o=tkOp(t); if(o&&!f.ops.includes(o)) return false; } if(f.st.length&&!f.st.includes(tkBucket(t))) return false; return true; }
 const tkTitle=t=>{ const s=String(t.desc||"").split(/\r?\n/)[0].trim(); return s?(s.length>70?s.slice(0,70)+"…":s):"Machine problem"; };
 
 /* ---------- saving: same records and Activity log entries as the full app ---------- */
@@ -182,9 +207,10 @@ function machinesForMe(){ const cs=myCountries(); return S.machines.filter(m=>is
 function render(){ keep();
   $("#tabRaise").classList.toggle("on",S.tab==="raise"); $("#tabMine").classList.toggle("on",S.tab==="mine");
   const tech=isTech(), cs=myCountries();
-  const mine=tech?S.tickets.filter(t=>cs.includes(t.country)):S.tickets.filter(t=>t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME));
-  const act=mine.filter(t=>tech?tkStatus(t).k==="new"&&!t.ack:["new","work"].includes(tkStatus(t).k)).length;
-  $("#tabMine").textContent=(tech?"Tickets":"My tickets")+(act?" ("+act+")":"");
+  /* everyone sees every ticket in the countries on their account; only Technicians, Planners and Admins acknowledge */
+  const mine=S.tickets.filter(t=>cs.includes(t.country));
+  const act=mine.filter(t=>tech?tkStatus(t).k==="new"&&!t.ack:isMineTk(t)&&["new","work"].includes(tkStatus(t).k)).length;
+  $("#tabMine").textContent="Tickets"+(act?" ("+act+")":"");
   if(S.tab==="mine") return renderMine(mine);
   if(S.done) return renderDone();
   renderRaise(); }
@@ -296,7 +322,7 @@ function finish(id,added,od){ S.done={id,added,od:od||[],machine:(M(S.mid)||{}).
 function renderDone(){ const d=S.done; $("#bar").hidden=true;
   $("#main").innerHTML=`<div class="card center"><div style="font-size:44px;color:var(--good)">✓</div><div class="big">${esc(d.id)}</div>
     <p>${d.added?"Your report was added to this ticket.":"Ticket raised for <b>"+esc(d.machine)+"</b>."}<br>${d.added?"":d.od.length?esc(d.od.map(u=>nameOf(u)).join(", "))+" (on duty) will review it.":"It's in the maintenance queue. For an urgent breakdown, also call maintenance."}</p>
-    <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn" id="dMine">My tickets</button><button class="btn primary" id="dNew">Raise another</button></div></div>`;
+    <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn" id="dMine">See tickets</button><button class="btn primary" id="dNew">Raise another</button></div></div>`;
   $("#dNew").onclick=()=>{ S.done=null; render(); }; $("#dMine").onclick=()=>{ S.done=null; S.tab="mine"; loadWOs(); render(); }; }
 
 /* A "Down" ticket, once acknowledged, marks what's down, the same rule as the full app's work order form:
@@ -319,15 +345,32 @@ async function markDownFromTicket(tk,woId){
   if(auto) return ""; if(m.status==="Down"||m.status==="Maintenance") return "";
   if(!await write("machines/"+m.id,{status:"Down",note,statusSince:t,updatedBy:S.ME},"update",m.name+" set to Down (ticket "+tk.id+")")) return "";
   await ev({status:"Down"}); return m.name+" set to Down"; }
-function renderMine(mine){ $("#bar").hidden=true; const tech=isTech();
+function filterPanel(mine){ const f=S.flt;
+  const hubs=[...new Set(machinesForMe().map(m=>m.site).concat(mine.map(tkHub)).filter(Boolean))].sort();
+  const ops=opsOrder().filter(o=>machinesForMe().some(m=>m.operation===o)||mine.some(t=>tkOp(t)===o));
+  const chip=(grp,val,label,on)=>`<label class="${on?"on":""}"><input type="checkbox" data-f="${grp}" value="${esc(val)}" ${on?"checked":""}>${esc(label)}</label>`;
+  return `<div class="card fpanel"><b>Show tickets</b> <span class="meta">· saved on this phone for you</span>
+    <div class="grp">Hub</div><div class="chips">${hubs.map(h=>chip("hubs",h,h,f.hubs.includes(h))).join("")||'<span class="meta">No hubs</span>'}</div>
+    <div class="grp">Operation</div><div class="chips">${ops.map(o=>chip("ops",o,o,f.ops.includes(o))).join("")}</div>
+    <div class="grp">Status</div><div class="chips">${TK_BUCKETS.map(([k,l])=>chip("st",k,l,f.st.includes(k))).join("")}</div>
+    <div class="grp">Raised by</div><div class="chips">${chip("mine","1","Only tickets I raised or added to",f.mine)}</div>
+    <p class="meta" style="margin:10px 0 0">Nothing picked in a group means all of them are shown.</p>
+    <div class="row" style="gap:8px;margin-top:10px"><button class="btn" id="fClear" style="flex:1">Show everything</button><button class="btn primary" id="fDone" style="flex:1">Done</button></div></div>`; }
+function renderMine(mine){ $("#bar").hidden=true; const tech=isTech(); if(!S.flt) S.flt=loadFlt();
   const rank=t=>{ const k=tkStatus(t).k; return k==="new"?(t.ack?1:0):k==="work"?2:3; };
-  let rows=mine.slice().sort((a,b)=>(tech?rank(a)-rank(b):0)||String(b.at).localeCompare(String(a.at)));
-  const fx=S.focus?rows.findIndex(t=>t.id===S.focus):-1; if(fx>0) rows.unshift(rows.splice(fx,1)[0]); rows=rows.slice(0,tech?80:50);
+  const shown=mine.filter(t=>passFlt(t)||t.id===S.focus);
+  let rows=shown.sort((a,b)=>rank(a)-rank(b)||String(b.at).localeCompare(String(a.at)));
+  const fx=S.focus?rows.findIndex(t=>t.id===S.focus):-1; if(fx>0) rows.unshift(rows.splice(fx,1)[0]); rows=rows.slice(0,100);
   const lost=S.focus&&fx<0&&S.tickets.length?`<div class="card" style="border-color:#f59e0b"><b>${esc(S.focus)}</b> isn't in your list. It may be in a country your account doesn't cover, or it was removed. Ask an Admin if you should see it.</div>`:"";
-  const head=tech?`<p class="meta" style="margin:2px 4px 10px">All tickets in ${esc(myCountries().map(countryNm).join(", "))}, newest first, those waiting for someone at the top. Press <b>Acknowledge</b> so the person who raised it knows you're on it.</p>`:"";
+  const nf=fltCount(S.flt);
+  const head=`<div class="fbar"><span class="meta">${shown.length} of ${mine.length} tickets in ${esc(myCountries().map(countryNm).join(", "))}</span><button class="btn sm${nf?" on":""}" id="fBtn">⚙ Filter${nf?" ("+nf+")":""}</button></div>`
+    +(S.fOpen?filterPanel(mine):"")
+    +`<div class="legend"><span><i style="border:2px solid var(--crit)"></i>Core</span><span><i style="border:2px solid var(--info)"></i>Cold Chain</span></div>`
+    +(tech?`<p class="meta" style="margin:0 4px 10px">Waiting tickets are at the top. Press <b>Acknowledge</b> so the person who raised it knows you're on it.</p>`:"");
   $("#main").innerHTML=lost+head+(rows.length?rows.map(t=>{ const s=tkStatus(t); const m=M(tkMachine(t))||{name:tkMachine(t)}; const o=S.open[t.id];
-      return `<div class="card tkcard${t.id===S.focus?" focus":""}" data-tk="${esc(t.id)}"><div class="row" style="justify-content:space-between"><span class="meta">${esc(t.id)} · ${ago(t.at)}</span><span class="pill ${s.cls||s.k}">${esc(s.label)}</span></div>
-        <h3>${esc(m.name||tkMachine(t))}</h3>${tech?`<div class="meta">${esc(m.site||t.site||"")}${t.module?" · "+esc(t.module):""} · raised by ${esc(t.raisedName||nameOf(t.raisedBy))}</div>`:""}${o?"":`<div>${esc(tkTitle(t))}</div>`}
+      const op=m.operation||"", opc=op==="Core"?" op-core":op==="Cold Chain"?" op-cold":"", ms=(TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1];
+      return `<div class="card tkcard${opc}${t.id===S.focus?" focus":""}" data-tk="${esc(t.id)}"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><span class="meta" style="white-space:nowrap">${esc(t.id)} · ${ago(t.at)}</span><span class="tags">${t.state?`<span class="mst ${esc(t.state)}" title="Machine status reported">${esc(t.state==="Down"?"Down":t.state==="Running"?"Running":ms)}</span>`:""}<span class="pill ${s.cls||s.k}">${esc(s.label)}</span></span></div>
+        <h3>${esc(m.name||tkMachine(t))}</h3><div class="meta">${esc(m.site||t.site||"")}${op?" · "+esc(op):""}${t.module?" · "+esc(t.module):""} · raised by ${esc(t.raisedName||nameOf(t.raisedBy))}</div>${o?"":`<div>${esc(tkTitle(t))}</div>`}
         ${t.ack?`<div class="ackline">✋ Acknowledged by <b>${esc(t.ack.name||nameOf(t.ack.by))}</b> · ${ago(t.ack.at)}${t.ack.woId?` · work order <b>${esc(t.ack.woId)}</b>`:""}</div>`:""}
         ${o?`<div class="meta" style="margin-top:8px">${esc(m.id||"")}${t.module?" · "+esc(t.module):""} · ${esc((TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1])}${t.errCode?" · "+esc(t.errCode):""}${t.contact?" · at "+esc(t.contact):""}</div>
           <p style="white-space:pre-wrap;margin:8px 0">${esc(t.desc)}</p>
@@ -337,8 +380,14 @@ function renderMine(mine){ $("#bar").hidden=true; const tech=isTech();
           ${t.status==="Rejected"&&t.reject?`<p class="meta">Closed as not a machine fault: ${esc(t.reject.reason||"")}${t.reject.note?" · "+esc(t.reject.note):""}</p>`:""}`:""}
         ${tech&&!t.ack&&t.status==="New"?`<button class="btn primary" data-ack="${esc(t.id)}" style="margin-top:10px;width:100%">✋ Acknowledge</button><div class="meta" style="margin-top:4px;text-align:center">Opens a corrective work order${isTechnician()?" assigned to you":""}${t.state==="Down"&&(t.module||!(m.rollup&&m.statusMode!=="manual"))?` and marks ${t.module?esc(t.module):"the machine"} Down`:""}</div>`:""}
         <button class="btn sm" data-more="${esc(t.id)}" style="margin-top:10px">${o?"Less":"Details"}</button></div>`; }).join("")
-    :`<div class="card center">${tech?"No tickets in your countries yet.":"You haven't raised any tickets yet."}</div>`);
+    :`<div class="card center">${mine.length?"No tickets match your filter.":"No tickets in your countries yet."}</div>`);
   if(S.focus&&fx>=0&&!S.focusShown){ S.focusShown=true; const el=document.querySelector(".tkcard.focus"); if(el) el.scrollIntoView({block:"start"}); }
+  $("#fBtn").onclick=()=>{ S.fOpen=!S.fOpen; render(); };
+  document.querySelectorAll("[data-f]").forEach(cb=>cb.onchange=()=>{ const g=cb.dataset.f;
+    if(g==="mine") S.flt.mine=cb.checked; else { const a=new Set(S.flt[g]); cb.checked?a.add(cb.value):a.delete(cb.value); S.flt[g]=[...a]; }
+    saveFlt(); render(); });
+  const fc=$("#fClear"); if(fc) fc.onclick=()=>{ S.flt={hubs:[],ops:[],st:[],mine:false}; saveFlt(); render(); };
+  const fd=$("#fDone"); if(fd) fd.onclick=()=>{ S.fOpen=false; render(); };
   document.querySelectorAll("[data-more]").forEach(b=>b.onclick=()=>{ S.open[b.dataset.more]=!S.open[b.dataset.more]; render(); });
   /* Acknowledge = accept the ticket: opens a corrective work order (as "Create work order" does in the full app) and links it to the ticket */
   document.querySelectorAll("[data-ack]").forEach(b=>b.onclick=async()=>{ b.disabled=true; b.textContent="Opening a work order…"; const id=b.dataset.ack; const tk=S.tickets.find(x=>x.id===id); if(!tk) return;
@@ -358,8 +407,8 @@ function renderMine(mine){ $("#bar").hidden=true; const tech=isTech();
       toast(id+" acknowledged · work order "+woId+(mine?" assigned to you":" opened")+(dm?" · "+dm:"")+". "+(tk.raisedName||nameOf(tk.raisedBy))+" will see it."); render(); }
     else { b.disabled=false; b.textContent="✋ Acknowledge"; toast("Work order "+woId+" was opened but the ticket wasn't updated. Link them in the full app."); } }); }
 
-/* work orders are only read one by one, for the tickets on "My tickets" (the full list is large) */
-async function loadWOs(){ const cs=myCountries(); const ids=[...new Set(S.tickets.filter(t=>(isTech()?cs.includes(t.country):(t.raisedBy===S.ME||(t.reports||[]).some(r=>r.by===S.ME)))&&t.woId&&!["Closed","Rejected","New"].includes(t.status)).map(t=>t.woId))].filter(id=>!(id in S.wos)).slice(0,40);
+/* work orders are only read one by one, for the tickets in the Tickets tab (the full list is large) */
+async function loadWOs(){ const cs=myCountries(); const ids=[...new Set(S.tickets.filter(t=>cs.includes(t.country)&&t.woId&&!["Closed","Rejected","New"].includes(t.status)).map(t=>t.woId))].filter(id=>!(id in S.wos)).slice(0,150);
   if(!ids.length) return; await Promise.all(ids.map(async id=>{ try{ const s=await S.db.doc("workorders/"+id).get(); S.wos[id]=s.exists?s.data():null; }catch(e){} })); if(S.tab==="mine") render(); }
 async function loadNames(ids){ ids=[...new Set(ids)].filter(i=>i&&!(i in S.names)); if(!ids.length||!S.user) return; try{ const ps=await S.user.profiles(ids); ids.forEach(i=>{ const n=ps&&ps[i]&&ps[i].name; S.names[i]=n||""; }); render(); }catch(e){} }
 
