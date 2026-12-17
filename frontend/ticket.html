@@ -76,7 +76,8 @@
   .pill.work { background:color-mix(in srgb,var(--warn) 18%,var(--card)); color:var(--warn); }
   .pill.fixed, .pill.closed { background:color-mix(in srgb,var(--good) 16%,var(--card)); color:var(--good); }
   .tkcard h3 { font-size:16px; margin:4px 0; }
-  .tkcard.focus { outline:3px solid #f59e0b; outline-offset:-1px; }
+  .tkcard.focus { background:#f3f6fb; }
+  .tkcard .fromlink { font-size:12px; font-weight:700; color:var(--muted); margin:0 0 6px; }
   .tkcard.op-core { border:2px solid var(--crit); }
   .tkcard.op-cold { border:2px solid var(--info); }
   .tags { display:flex; gap:5px; align-items:center; flex-wrap:wrap; justify-content:flex-end; }
@@ -369,7 +370,7 @@ function renderMine(mine){ $("#bar").hidden=true; const tech=isTech(); if(!S.flt
     +(tech?`<p class="meta" style="margin:0 4px 10px">Waiting tickets are at the top. Press <b>Acknowledge</b> so the person who raised it knows you're on it.</p>`:"");
   $("#main").innerHTML=lost+head+(rows.length?rows.map(t=>{ const s=tkStatus(t); const m=M(tkMachine(t))||{name:tkMachine(t)}; const o=S.open[t.id];
       const op=m.operation||"", opc=op==="Core"?" op-core":op==="Cold Chain"?" op-cold":"", ms=(TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1];
-      return `<div class="card tkcard${opc}${t.id===S.focus?" focus":""}" data-tk="${esc(t.id)}"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><span class="meta" style="white-space:nowrap">${esc(t.id)} · ${ago(t.at)}</span><span class="tags">${t.state?`<span class="mst ${esc(t.state)}" title="Machine status reported">${esc(t.state==="Down"?"Down":t.state==="Running"?"Running":ms)}</span>`:""}<span class="pill ${s.cls||s.k}">${esc(s.label)}</span></span></div>
+      return `<div class="card tkcard${opc}${t.id===S.focus?" focus":""}" data-tk="${esc(t.id)}">${t.id===S.focus?`<div class="fromlink">👉 Opened from the Chat link</div>`:""}<div class="row" style="justify-content:space-between;align-items:flex-start;gap:8px"><span class="meta" style="white-space:nowrap">${esc(t.id)} · ${ago(t.at)}</span><span class="tags">${t.state?`<span class="mst ${esc(t.state)}" title="Machine status reported">${esc(t.state==="Down"?"Down":t.state==="Running"?"Running":ms)}</span>`:""}<span class="pill ${s.cls||s.k}">${esc(s.label)}</span></span></div>
         <h3>${esc(m.name||tkMachine(t))}</h3><div class="meta">${esc(m.site||t.site||"")}${op?" · "+esc(op):""}${t.module?" · "+esc(t.module):""} · raised by ${esc(t.raisedName||nameOf(t.raisedBy))}</div>${o?"":`<div>${esc(tkTitle(t))}</div>`}
         ${t.ack?`<div class="ackline">✋ Acknowledged by <b>${esc(t.ack.name||nameOf(t.ack.by))}</b> · ${ago(t.ack.at)}${t.ack.woId?` · work order <b>${esc(t.ack.woId)}</b>`:""}</div>`:""}
         ${o?`<div class="meta" style="margin-top:8px">${esc(m.id||"")}${t.module?" · "+esc(t.module):""} · ${esc((TK_STATE.find(x=>x[0]===t.state)||[0,t.state])[1])}${t.errCode?" · "+esc(t.errCode):""}${t.contact?" · at "+esc(t.contact):""}</div>
