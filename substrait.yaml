@@ -11,4 +11,4 @@ services:
 
 # Skill/plugin version this app was last deployed with — stamped by
 # /substrait:deploy; do not edit by hand.
-scaffold_version: '2026.09.22.075110'
+scaffold_version: 2026.12.14.112052
