@@ -2679,8 +2679,8 @@ function eachCsvRow(text,cb){ let row=[], cur="", q=false; const L=text.length; 
   if(cur!==""||row.length){ row.push(cur); cb(row); } }
 const MB_MONTHS={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
 function scanDT(v){ if(v==null||v==="") return null; if(typeof v==="number"){ const s=new Date(Date.UTC(1899,11,30)+Math.round(v*864e5)).toISOString(); return [s.slice(0,10),+s.slice(11,13)]; }
-  const t=String(v).trim(); let m=/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):\d{2})?/.exec(t); if(m) return [`${m[1]}-${m[2]}-${m[3]}`,m[4]!=null?+m[4]:null];
-  m=/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})(?:,? (\d{1,2}):(\d{2})(?:\s*([AP]M))?)?/i.exec(t); if(m&&MB_MONTHS[m[1].toLowerCase()]){ let h=m[4]!=null?+m[4]:null; if(h!=null&&m[6]){ const pm=/p/i.test(m[6]); h=h%12+(pm?12:0); } return [`${m[3]}-${String(MB_MONTHS[m[1].toLowerCase()]).padStart(2,"0")}-${m[2].padStart(2,"0")}`,h]; }
+  const t=String(v).trim(); let m=/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):\d{2})?/.exec(t); if(m) return [`${m[1]}-${m[2]}-${m[3]}`,m[4]!=null?+m[4]%24:null]; /* Metabase shows the hour after midnight as 24:xx */
+  m=/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})(?:,? (\d{1,2}):(\d{2})(?:\s*([AP]M))?)?/i.exec(t); if(m&&MB_MONTHS[m[1].toLowerCase()]){ let h=m[4]!=null?+m[4]:null; if(h!=null&&m[6]){ const pm=/p/i.test(m[6]); h=h%12+(pm?12:0); } if(h===24) h=0; return [`${m[3]}-${String(MB_MONTHS[m[1].toLowerCase()]).padStart(2,"0")}-${m[2].padStart(2,"0")}`,h]; }
   const d=anyDateToIso(t); return d?[d,null]:null; }
 const isDwsScanHeader = h => { const s=h.map(x=>String(x||"").replace(/^﻿/,"").trim().toLowerCase()); return s.includes("device")&&s.includes("raw weight")&&s.includes("scan datetime"); };
 /* totals per device per day: scans, dim default (raw L/W/H 0 or blank), weight default (raw weight 0 or blank),

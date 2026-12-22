@@ -9,7 +9,7 @@ Settings (all three needed; without them nothing runs):
     NVAMP_METABASE_URL      https://metabase.example.com
     NVAMP_METABASE_API_KEY  secret; its Metabase group only needs to view that question
     NVAMP_METABASE_CARD     the question's number, from its address: /question/<number>-name
-    NVAMP_METABASE_TIME     optional, HH:MM Singapore time (UTC+8, same as MY and PH); default 06:00
+    NVAMP_METABASE_TIME     optional, HH:MM Singapore time (UTC+8, same as MY and PH); default 09:00
 
 The question may be either report NVAMP already reads: one row per scan (Device, Raw Weight, ...) or
 the dim / weigh default summary (Device, Date, total_scans_by_device, weight_default, dim_default).
@@ -39,6 +39,7 @@ TZ = timezone(timedelta(hours=8))
 STATE = "sync/metabase"
 CATCH_UP_DAYS = 7
 RETRY = timedelta(hours=1)
+ROW_CAP = 1_048_575               # Metabase cuts downloads off here without saying so
 STALE = timedelta(minutes=30)      # a run this old was cut off by a restart
 TICK_SECONDS = 300
 TIMEOUT = 600
@@ -60,7 +61,7 @@ def config() -> dict | None:
 
 def run_time() -> tuple[int, int]:
     m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", (os.getenv("NVAMP_METABASE_TIME") or "").strip())
-    return (int(m[1]), int(m[2])) if m else (6, 0)
+    return (int(m[1]), int(m[2])) if m else (9, 0)
 
 
 # ---------------------------------------------------------------- Metabase
@@ -162,6 +163,8 @@ def scan_dt(v: str) -> tuple[str, int | None] | None:
                 hr = hr % 12 + (12 if m[5].upper() == "P" else 0)
     if y is None:
         return None
+    if hr == 24:  # Metabase shows the hour after midnight as 24:xx, under the day that starts then
+        hr = 0
     try:
         return date(y, mo, d).isoformat(), hr
     except ValueError:
@@ -246,6 +249,8 @@ def aggregate(rows: Iterable[list[str]]) -> dict:
             a["rs"] += r[lat].strip().lower() in ("0", "false")
         if hr is not None and hr < 24:
             a["h"][hr] += 1
+    if n_rows >= ROW_CAP:
+        raise SyncError("The report is too big: Metabase cut it off. Make the question cover fewer days or columns")
     return {"recs": [a for a in out.values() if a["n"]], "rows": n_rows, "bad": bad, "scan": scan}
 
 
