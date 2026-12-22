@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 import gchat
+import metabase
 import store as store_mod
 
 STORE: Any = None
@@ -40,7 +41,9 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("DATABASE_URL is not set — declare `database: oceanbase` in substrait.yaml")
     else:
         STORE = store_mod.MemoryStore()  # local development only
+    sync = metabase.start(metabase.loop(STORE))
     yield
+    sync.cancel()
     await STORE.close()
 
 
@@ -111,6 +114,8 @@ def _check_write(path: str, v: Viewer):
     if not v.canWrite:
         raise HTTPException(403, "read-only account")
     segs = path.split("/")
+    if segs[0] == "sync":
+        raise HTTPException(403, "this record is kept by the server")
     if segs[0] in ("audit", "prefs") and len(segs) > 1 and segs[1] != v.id:
         raise HTTPException(403, "this record belongs to another user")
 
@@ -499,6 +504,39 @@ async def mx_convert(asset: str = Query(...), v: Viewer = Depends(current_viewer
         return await run_in_threadpool(mxparse.convert, data)
     except Exception:  # a PDF the parser can't follow: the page falls back to a blank draft
         return {"ok": False, "reason": "This PDF couldn't be read as a MaintainX procedure."}
+
+
+# ---------------------------------------------------------------- routes: Metabase daily sync
+
+class MetabaseStatus(BaseModel):
+    configured: bool
+    time: str
+    running: bool
+    ok: bool | None = None
+    error: str | None = None
+    lastDay: str | None = None
+    lastOkAt: str | None = None
+    finishedAt: str | None = None
+    result: dict | None = None
+
+
+@app.get("/api/metabase/status", response_model=MetabaseStatus)
+async def metabase_status(v: Viewer = Depends(current_viewer)):
+    return await metabase.status(STORE)
+
+
+@app.post("/api/metabase/run", response_model=MetabaseStatus)
+async def metabase_run(v: Viewer = Depends(current_viewer)):
+    """Fetch the daily DWS report now. Runs in the background; poll the status."""
+    if not v.canWrite:
+        raise HTTPException(403, "read-only account")
+    st = await metabase.status(STORE)
+    if not st["configured"]:
+        raise HTTPException(400, "The Metabase sync is not set up on this environment")
+    if not st["running"]:
+        metabase.start(metabase.run(STORE, v.id))
+        st["running"] = True
+    return st
 
 
 # ---------------------------------------------------------------- routes: backup import
