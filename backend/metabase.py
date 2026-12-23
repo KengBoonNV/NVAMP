@@ -16,10 +16,15 @@ the dim / weigh default summary (Device, Date, total_scans_by_device, weight_def
 If it has date filters they are set to the day wanted, and missed days are caught up. If it has none
 it runs as saved, and every finished day in the result is stored; today is always left out because it
 isn't complete yet.
+
+People can also fetch chosen dates from the page (`run(..., days=...)`). A question built in Metabase's
+query builder can't take a date from outside, so for those the saved query is copied, its date
+condition is swapped for the day wanted, and the copy is run. The saved question is never changed.
 """
 from __future__ import annotations
 
 import asyncio
+import copy
 import csv
 import io
 import json
@@ -27,6 +32,7 @@ import logging
 import os
 import re
 import secrets
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 from urllib.parse import urlsplit
@@ -38,9 +44,10 @@ log = logging.getLogger("nvamp.metabase")
 TZ = timezone(timedelta(hours=8))
 STATE = "sync/metabase"
 CATCH_UP_DAYS = 7
+MAX_PICKED_DAYS = 31
 RETRY = timedelta(hours=1)
 ROW_CAP = 1_048_575               # Metabase cuts downloads off here without saying so
-STALE = timedelta(minutes=30)      # a run this old was cut off by a restart
+STALE = timedelta(minutes=30)      # a run silent for this long was cut off by a restart
 TICK_SECONDS = 300
 TIMEOUT = 600
 _TASKS: set[asyncio.Task] = set()
@@ -66,7 +73,8 @@ def run_time() -> tuple[int, int]:
 
 # ---------------------------------------------------------------- Metabase
 
-def _request(cfg: dict, method: str, path: str, body: dict | None = None):
+def _request(cfg: dict, method: str, path: str, body: dict | None = None,
+             denied: str = "The API key's group may not view this question"):
     """Open one request. http.client only speaks HTTP(S) to the configured host and never follows
     redirects, so the key can't be forwarded anywhere else."""
     import http.client
@@ -89,7 +97,7 @@ def _request(cfg: dict, method: str, path: str, body: dict | None = None):
         raise SyncError(f"Could not reach Metabase ({e.__class__.__name__})") from e
     if r.status not in (200, 202):
         conn.close()
-        why = {401: "Metabase refused the API key", 403: "The API key's group may not view this question",
+        why = {401: "Metabase refused the API key", 403: denied,
                404: "Metabase has no question with this number"}.get(r.status, f"Metabase answered HTTP {r.status}")
         if 300 <= r.status < 400:
             why = "Metabase redirected the request; check NVAMP_METABASE_URL (a sign-in page may be in front of it)"
@@ -118,6 +126,64 @@ def fill_filters(params: list[dict], day: date) -> list[dict]:
     return out
 
 
+_RELATIVE = {"time-interval", "relative-time-interval", "during"}
+_COMPARE = {"=", "between", ">", ">=", "<", "<="}
+
+
+def _date_field(clause: Any) -> Any:
+    """The column of a date condition, or None when the clause is some other filter. Clauses are
+    [op, column, ...] in older Metabase and [op, {options}, column, ...] in newer ones."""
+    if not isinstance(clause, list) or len(clause) < 3:
+        return None
+    args = clause[2:] if isinstance(clause[1], dict) else clause[1:]
+    if not args or not isinstance(args[0], list) or not args[0]:
+        return None
+    if clause[0] in _RELATIVE:
+        return args[0]
+    if clause[0] in _COMPARE and len(args) > 1 and all(
+            (isinstance(a, str) and re.match(r"\d{4}-\d{2}-\d{2}", a))
+            or (isinstance(a, list) and a and a[0] in ("relative-datetime", "absolute-datetime", "now")) for a in args[1:]):
+        return args[0]
+    return None
+
+
+def query_for_day(query: Any, day: date) -> dict | None:
+    """A copy of a query-builder question with its date condition set to `day`; None if it has none."""
+    if not isinstance(query, dict):
+        return None
+    q, fields = copy.deepcopy(query), []
+
+    def swap(clauses: list) -> list:
+        out = []
+        for c in clauses:
+            if isinstance(c, list) and c and c[0] == "and":
+                n = 2 if len(c) > 1 and isinstance(c[1], dict) else 1
+                out.append(c[:n] + swap(c[n:]))
+            elif (col := _date_field(c)) is not None:
+                key = next((x for x in col[1:] if not isinstance(x, dict)), None)
+                first = key not in fields
+                fields.append(key)
+                if first:  # ">= a" and "< b" on one column become a single condition
+                    opt = [{"lib/uuid": str(uuid.uuid4())}] if isinstance(c[1], dict) else []
+                    out.append(["between", *opt, col, str(day), str(day)])
+            else:
+                out.append(c)
+        return out
+
+    for stage in q.get("stages") or []:
+        if isinstance(stage, dict) and isinstance(stage.get("filters"), list):
+            stage["filters"] = swap(stage["filters"])
+    inner = q.get("query")
+    while isinstance(inner, dict):
+        if isinstance(inner.get("filter"), list):
+            got = swap([inner["filter"]])
+            inner["filter"] = got[0]
+        inner = inner.get("source-query")
+    if len(set(map(str, fields))) > 1:
+        raise SyncError("The question filters on more than one date column, so NVAMP can't tell which to change")
+    return q if fields else None
+
+
 def _fetch_card(cfg: dict) -> dict:
     conn, r = _request(cfg, "GET", f"/api/card/{cfg['card']}")
     try:
@@ -131,10 +197,16 @@ def _fetch_card(cfg: dict) -> dict:
     return card
 
 
-def _fetch_totals(cfg: dict, params: list[dict]) -> dict:
-    """Run the question and total it while it streams, so a 50 MB day is never held in memory."""
+def _fetch_totals(cfg: dict, params: list[dict], query: dict | None = None) -> dict:
+    """Run the question (or `query`, a changed copy of it) and total it while it streams, so a 50 MB
+    day is never held in memory."""
     import http.client
-    conn, r = _request(cfg, "POST", f"/api/card/{cfg['card']}/query/csv", {"parameters": params, "format_rows": False})
+    if query is None:
+        conn, r = _request(cfg, "POST", f"/api/card/{cfg['card']}/query/csv", {"parameters": params, "format_rows": False})
+    else:
+        conn, r = _request(cfg, "POST", "/api/dataset/csv", {"query": query, "format_rows": False}, denied=(
+            "The API key's group may not run queries with other dates. In Metabase, give it the "
+            "\"Create queries\" permission for the scans table"))
     try:
         return aggregate(csv.reader(io.TextIOWrapper(r, encoding="utf-8-sig", newline="")))
     except (OSError, http.client.HTTPException, UnicodeDecodeError, csv.Error) as e:
@@ -375,21 +447,92 @@ def wanted_days(last_day: str | None, today: date) -> list[date]:
     return [start + timedelta(days=i) for i in range((end - start).days + 1)]
 
 
-async def _claim(store, by: str) -> bool:
-    """Mark the run as started. With several replicas the last writer wins and the others stand down."""
-    st = await store.get_doc(STATE) or {}
-    began = _parse(st.get("startedAt"))
-    if st.get("running") and began and _now() - began < STALE:
+def _running(st: dict) -> bool:
+    beat = _parse(st.get("beatAt") or st.get("startedAt"))
+    return bool(st.get("running") and beat and _now() - beat < STALE)
+
+
+async def _claim(store, by: str, picked: list[date] | None) -> bool:
+    """Mark the run as started. With several replicas the last writer wins and the others stand down.
+    `startedAt` paces the daily run's retries, so a fetch of chosen dates leaves it alone."""
+    if _running(await store.get_doc(STATE) or {}):
         return False
-    token = secrets.token_hex(8)
-    await _put_state(store, {"running": True, "startedAt": _iso(_now()), "by": by, "token": token})
+    token, now = secrets.token_hex(8), _iso(_now())
+    await _put_state(store, {"running": True, "beatAt": now, "by": by, "token": token,
+                             "progress": {"from": str(picked[0]), "to": str(picked[-1]), "done": 0, "of": len(picked)} if picked else None,
+                             **({} if picked else {"startedAt": now})})
     await asyncio.sleep(1)
     return (await store.get_doc(STATE) or {}).get("token") == token
 
 
+def _add(result: dict, got: dict) -> None:
+    result["days"] = sorted({*result["days"], *got["days"]})
+    result["unmatched"] = sorted({*result["unmatched"], *got["unmatched"]})
+    result["machines"] = max(result["machines"], got["machines"])
+    result["scans"] += got["scans"]
+    result["bad"] += got["bad"]
+
+
+async def _log_run(store, what: str, result: dict) -> None:
+    days = result["days"]
+    await store.set_doc(f"syslog/{_now():%Y-%m-%d-%H%M%S}-metabase", {"t": _iso(_now()), "msg": (
+        f"{what}: {result['scans']:,} DWS scans for {result['machines']} machine(s), {', '.join(days[-MAX_PICKED_DAYS:])}."
+        + (f" Not matched to a machine: {', '.join(result['unmatched'][:20])}." if result["unmatched"] else ""))}, "metabase-sync")
+
+
+def picked_days(start: date, end: date, today: date) -> list[date]:
+    if end < start:
+        raise SyncError("The From date must be on or before the To date")
+    if end >= today:
+        raise SyncError("Pick dates up to yesterday; today isn't complete yet")
+    n = (end - start).days + 1
+    if n > MAX_PICKED_DAYS:
+        raise SyncError(f"Pick at most {MAX_PICKED_DAYS} days at a time")
+    return [start + timedelta(days=i) for i in range(n)]
+
+
+async def run_days(store, by: str, days: list[date]) -> None:
+    """Fetch chosen dates, one at a time. Kept apart from the daily run: its status and schedule don't move."""
+    cfg = config()
+    if not cfg or not await _claim(store, by, days):
+        return
+    result: dict = {"days": [], "machines": 0, "scans": 0, "unmatched": [], "bad": 0}
+    out: dict = {"from": str(days[0]), "to": str(days[-1]), "ok": True, "error": ""}
+    want = {str(d) for d in days}
+    try:
+        card = await run_in_threadpool(_fetch_card, cfg)
+        filters = date_filters(card)
+        if filters or query_for_day(card.get("dataset_query"), days[0]):
+            for i, day in enumerate(days):
+                q = None if filters else query_for_day(card["dataset_query"], day)
+                totals = await run_in_threadpool(_fetch_totals, cfg, fill_filters(filters, day), q)
+                _add(result, await _store(store, totals, lambda d, w=str(day): d == w))
+                await _put_state(store, {"beatAt": _iso(_now()), "progress": {
+                    "from": out["from"], "to": out["to"], "done": i + 1, "of": len(days)}})
+        else:  # nothing to set: take what the question returns as saved
+            totals = await run_in_threadpool(_fetch_totals, cfg, [])
+            _add(result, await _store(store, totals, lambda d: d in want))
+            if not result["days"]:
+                raise SyncError("The question has no date filter NVAMP can change, and its result doesn't include these dates")
+        if not result["days"]:
+            raise SyncError("None of the devices in the report match an NVAMP machine" if result["unmatched"]
+                            else "Metabase has no data for these dates")
+    except SyncError as e:
+        out.update(ok=False, error=str(e))
+        log.warning("Metabase fetch of %s to %s: %s", days[0], days[-1], e)
+    except Exception as e:
+        out.update(ok=False, error=f"Unexpected error ({e.__class__.__name__}); see the backend logs")
+        log.exception("Metabase fetch of chosen dates failed")
+    if result["days"]:
+        await _log_run(store, "Metabase fetch of chosen dates", result)
+    out.update(finishedAt=_iso(_now()), missing=sorted(want - set(result["days"])),
+               result={**result, "unmatched": result["unmatched"][:50]})
+    await _put_state(store, {"running": False, "progress": None, "picked": out})
+
+
 async def run(store, by: str) -> None:
     cfg = config()
-    if not cfg or not await _claim(store, by):
+    if not cfg or not await _claim(store, by, None):
         return
     result: dict = {"days": [], "machines": 0, "scans": 0, "unmatched": [], "bad": 0}
     patch: dict = {}
@@ -398,23 +541,17 @@ async def run(store, by: str) -> None:
         filters = date_filters(await run_in_threadpool(_fetch_card, cfg))
         done = (await store.get_doc(STATE) or {}).get("lastDay")
 
-        def add(got):
-            result["days"] = sorted({*result["days"], *got["days"]})
-            result["unmatched"] = sorted({*result["unmatched"], *got["unmatched"]})
-            result["machines"] = max(result["machines"], got["machines"])
-            result["scans"] += got["scans"]
-            result["bad"] += got["bad"]
-
         if filters:
             for day in wanted_days(done, today):
                 totals = await run_in_threadpool(_fetch_totals, cfg, fill_filters(filters, day))
                 got = await _store(store, totals, lambda d, want=str(day): d == want)
-                add(got)
+                _add(result, got)
+                await _put_state(store, {"beatAt": _iso(_now())})
                 if got["days"]:
                     patch["lastDay"] = str(day)
         else:
             totals = await run_in_threadpool(_fetch_totals, cfg, [])
-            add(await _store(store, totals, lambda d: d < str(today)))
+            _add(result, await _store(store, totals, lambda d: d < str(today)))
             if result["days"]:
                 patch["lastDay"] = result["days"][-1]
         yesterday = str(today - timedelta(days=1))
@@ -423,10 +560,7 @@ async def run(store, by: str) -> None:
                 raise SyncError("None of the devices in the report match an NVAMP machine")
             raise SyncError(f"Metabase has no data for {yesterday} yet")
         patch.update(ok=True, error="", lastOkAt=_iso(_now()))
-        await store.set_doc(f"syslog/{_now():%Y-%m-%d-%H%M%S}-metabase", {"t": _iso(_now()), "msg": (
-            f"Metabase daily sync: {result['scans']:,} DWS scans for {result['machines']} machine(s), "
-            f"{', '.join(result['days'][-CATCH_UP_DAYS:])}."
-            + (f" Not matched to a machine: {', '.join(result['unmatched'][:20])}." if result["unmatched"] else ""))}, "metabase-sync")
+        await _log_run(store, "Metabase daily sync", result)
     except SyncError as e:
         patch.update(ok=False, error=str(e))
         log.warning("Metabase sync: %s", e)
@@ -468,7 +602,7 @@ def start(coro) -> asyncio.Task:
 
 async def status(store) -> dict:
     st = await store.get_doc(STATE) or {}
-    began = _parse(st.get("startedAt"))
-    running = bool(st.get("running") and began and _now() - began < STALE)
+    running = _running(st)
     return {"configured": bool(config()), "time": "%02d:%02d" % run_time(), "running": running,
-            **{k: st.get(k) for k in ("ok", "error", "lastDay", "lastOkAt", "finishedAt", "result")}}
+            "progress": st.get("progress") if running else None,
+            **{k: st.get(k) for k in ("ok", "error", "lastDay", "lastOkAt", "finishedAt", "result", "picked")}}

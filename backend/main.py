@@ -15,6 +15,7 @@ import re
 import secrets
 import time
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -518,6 +519,13 @@ class MetabaseStatus(BaseModel):
     lastOkAt: str | None = None
     finishedAt: str | None = None
     result: dict | None = None
+    progress: dict | None = None
+    picked: dict | None = None
+
+
+class MetabaseDates(BaseModel):
+    start: date
+    end: date
 
 
 @app.get("/api/metabase/status", response_model=MetabaseStatus)
@@ -526,14 +534,23 @@ async def metabase_status(v: Viewer = Depends(current_viewer)):
 
 
 @app.post("/api/metabase/run", response_model=MetabaseStatus)
-async def metabase_run(v: Viewer = Depends(current_viewer)):
-    """Fetch the daily DWS report now. Runs in the background; poll the status."""
+async def metabase_run(dates: MetabaseDates | None = None, v: Viewer = Depends(current_viewer)):
+    """Fetch the daily DWS report now, or the dates given. Runs in the background; poll the status."""
     if not v.canWrite:
         raise HTTPException(403, "read-only account")
     st = await metabase.status(STORE)
     if not st["configured"]:
         raise HTTPException(400, "The Metabase sync is not set up on this environment")
-    if not st["running"]:
+    if dates:
+        try:
+            days = metabase.picked_days(dates.start, dates.end, metabase._now().date())
+        except metabase.SyncError as e:
+            raise HTTPException(400, str(e))
+        if st["running"]:
+            raise HTTPException(409, "A fetch is already running; try again when it finishes")
+        metabase.start(metabase.run_days(STORE, v.id, days))
+        st.update(running=True, progress={"from": str(days[0]), "to": str(days[-1]), "done": 0, "of": len(days)})
+    elif not st["running"]:
         metabase.start(metabase.run(STORE, v.id))
         st["running"] = True
     return st

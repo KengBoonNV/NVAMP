@@ -2907,11 +2907,25 @@ function opsRange(f,latest){ f={...f,opsPer:f.opsPer||"latest"}; const L=f.opsTo
   const nd=f.opsPer==="latest"?1:(+f.opsPer||7); return [iso(addDays(Ld,-(nd-1))),L]; }
 /* Daily Metabase sync (server side, backend/metabase.py): one status line under the DWS tabs */
 let MBS=null, mbsAt=0;
-async function mbsLoad(run){ mbsAt=Date.now(); try{ const r=await fetch("/api/metabase/"+(run?"run":"status"),{method:run?"POST":"GET",credentials:"same-origin"}); const j=await r.json(); if(!r.ok) throw new Error(j.detail||("HTTP "+r.status)); MBS=j; }catch(e){ if(run) toast("Couldn't start the Metabase sync: "+e.message); }
-  if(MBS&&MBS.running) setTimeout(()=>mbsLoad(),3000); if(current()==="reports") scheduleRender(); }
-function mbsLine(){ if(Date.now()-mbsAt>6e4) setTimeout(()=>mbsLoad(),0); const s=MBS; if(!s||!s.configured) return ""; const r=s.result||{}, un=r.unmatched||[];
-  const txt=s.running?"fetching the report…":s.ok===false?`<span class="s-crit">${esc(s.error||"the last run failed")}</span> · tried ${esc(fmtT(s.finishedAt))}`:s.lastOkAt?`last fetched ${esc(fmtT(s.lastOkAt))} · ${(r.scans||0).toLocaleString()} scans, ${r.machines||0} machine${r.machines===1?"":"s"}`:"not run yet";
-  return `<div class="small muted row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px"><span><b>Metabase daily sync</b> (${esc(s.time)} Singapore time): ${txt}${s.lastDay?` · data up to ${fmtD(s.lastDay)}`:""}${un.length?` · <span class="s-warn" title="${esc(un.join(", "))}">${un.length} device${un.length===1?"":"s"} not matched to a machine: ${esc(un.slice(0,3).join(", "))}${un.length>3?" …":""}</span>`:""}</span>${can("metrics")?`<button class="btn" id="mbsRun" ${s.running?"disabled":""}>Fetch now</button>`:""}</div>`; }
+async function mbsLoad(run,dates){ let ok=false; mbsAt=Date.now(); try{ const r=await fetch("/api/metabase/"+(run?"run":"status"),{method:run?"POST":"GET",credentials:"same-origin",...(dates?{headers:{"Content-Type":"application/json"},body:JSON.stringify(dates)}:{})}); const j=await r.json(); if(!r.ok) throw new Error(typeof j.detail==="string"?j.detail:"HTTP "+r.status); MBS=j; ok=true; }catch(e){ if(run) toast("Couldn't start the Metabase sync: "+e.message); }
+  if(MBS&&MBS.running) setTimeout(()=>mbsLoad(),3000); if(current()==="reports") scheduleRender(); return ok; }
+const fmtDR = (a,b) => a===b?fmtD(a):fmtD(a)+" – "+fmtD(b);
+function mbsDatesForm(){ if(!guard("metrics")) return; const y=iso(new Date(Date.now()+8*36e5-DAY).toISOString().slice(0,10)+"T12:00");
+  modal(`<h3>Fetch specific dates</h3><p class="small muted">Gets the DWS report from Metabase for these dates, up to 31 days at a time and no later than yesterday. Days already in NVAMP are replaced.</p>
+  <div class="row" style="gap:12px"><label style="flex:1">From<input type="date" id="mbF" max="${y}" value="${y}"></label><label style="flex:1">To<input type="date" id="mbT" max="${y}" value="${y}"></label></div>
+  <div class="actions"><button class="btn" data-close>Cancel</button><button class="btn primary" id="ok">Fetch</button></div>`,md=>{
+    const F=md.querySelector("#mbF"), T=md.querySelector("#mbT"), b=md.querySelector("#ok");
+    F.onchange=()=>{ if(F.value&&(!T.value||T.value<F.value)) T.value=F.value; };
+    b.onclick=busy(b,async()=>{ const a=F.value, z=T.value;
+      if(!a||!z){ toast("Pick both dates"); return; }
+      if(z<a){ toast("The From date must be on or before the To date"); return; }
+      if(z>y){ toast("Pick dates up to yesterday; today isn't complete yet"); return; }
+      if((parseD(z)-parseD(a))/DAY>30.5){ toast("Pick at most 31 days at a time"); return; }
+      if(await mbsLoad(true,{start:a,end:z})) closeModal(); }); }); }
+function mbsLine(){ if(Date.now()-mbsAt>6e4) setTimeout(()=>mbsLoad(),0); const s=MBS; if(!s||!s.configured) return ""; const r=s.result||{}, g=s.progress, p=s.picked, pr=(p&&p.result)||{}, un=[...new Set([...(r.unmatched||[]),...(pr.unmatched||[])])];
+  const ms=(p&&p.missing)||[], pick=!p||g?"":`<div>Chosen dates ${fmtDR(p.from,p.to)}: ${(pr.days||[]).length?`${(pr.scans||0).toLocaleString()} scans, ${pr.machines||0} machine${pr.machines===1?"":"s"}`:""}${p.ok===false?`${(pr.days||[]).length?" · ":""}<span class="s-crit">${esc(p.error||"the fetch failed")}</span>`:""}${ms.length&&(pr.days||[]).length?` · <span class="s-warn" title="${esc(ms.map(fmtD).join(", "))}">nothing stored for ${ms.length} day${ms.length===1?"":"s"}: ${esc(ms.slice(0,3).map(fmtD).join(", "))}${ms.length>3?" …":""}</span>`:""} · fetched ${esc(fmtT(p.finishedAt))}</div>`;
+  const txt=g?`fetching ${fmtDR(g.from,g.to)}${g.of>1?`, ${g.done} of ${g.of} days done`:""}…`:s.running?"fetching the report…":s.ok===false?`<span class="s-crit">${esc(s.error||"the last run failed")}</span> · tried ${esc(fmtT(s.finishedAt))}`:s.lastOkAt?`last fetched ${esc(fmtT(s.lastOkAt))} · ${(r.scans||0).toLocaleString()} scans, ${r.machines||0} machine${r.machines===1?"":"s"}`:"not run yet";
+  return `<div class="small muted row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px"><span><b>Metabase daily sync</b> (${esc(s.time)} Singapore time): ${txt}${s.lastDay?` · data up to ${fmtD(s.lastDay)}`:""}${un.length?` · <span class="s-warn" title="${esc(un.join(", "))}">${un.length} device${un.length===1?"":"s"} not matched to a machine: ${esc(un.slice(0,3).join(", "))}${un.length>3?" …":""}</span>`:""}${pick}</span>${can("metrics")?`<button class="btn" id="mbsRun" ${s.running?"disabled":""}>Fetch now</button><button class="btn" id="mbsDates" ${s.running?"disabled":""}>Fetch specific dates…</button>`:""}</div>`; }
 function vOpsPerf(el,f){
   const tf=f.dwsType||"All DWS";
   const ms0=liveMachines().filter(m=>isDwsType(m.type)&&(tf==="All DWS"||m.type===tf)); const ids0=new Set(ms0.map(m=>m.id));
@@ -2928,7 +2942,7 @@ function vOpsPerf(el,f){
     <div class="row">${can("metrics")?`<button class="btn primary w" id="mbImp" data-drop title="Metabase DWS scans, Metabase dim/weigh default, SIMBA WMS SortedParcels or Cheng Hua WCS parcel detail">Import daily report</button>`:""}</div></div>
     <div class="tabbar"><button data-rtab="ops" class="on">Operational performance</button><button data-rtab="maint">Maintenance performance</button></div>
     <div class="segbar"><button data-osec="dws" class="${sec==="dws"?"on":""}">Static DWS &amp; BDWS</button><button data-osec="sort" class="${sec==="sort"?"on":""}">SIMBA</button>${hasCH?`<button data-osec="ch" class="${sec==="ch"?"on":""}">Cheng Hua SPS</button>`:""}${hasCHB?`<button data-osec="chb" class="${sec==="chb"?"on":""}">Cheng Hua BPS</button>`:""}</div>${sec==="dws"?mbsLine():""}`;
-  const bind0=()=>{ el.querySelectorAll("[data-rtab]").forEach(b=>b.onclick=()=>{ f.tab=b.dataset.rtab; render(); }); el.querySelectorAll("[data-osec]").forEach(b=>b.onclick=()=>{ f.opsSec=b.dataset.osec; render(); }); const ib=el.querySelector("#mbImp"); if(ib) ib.onclick=importMetabase; const mr=el.querySelector("#mbsRun"); if(mr) mr.onclick=()=>{ if(!guard("metrics")) return; mr.disabled=true; mbsLoad(true); }; };
+  const bind0=()=>{ el.querySelectorAll("[data-rtab]").forEach(b=>b.onclick=()=>{ f.tab=b.dataset.rtab; render(); }); el.querySelectorAll("[data-osec]").forEach(b=>b.onclick=()=>{ f.opsSec=b.dataset.osec; render(); }); const ib=el.querySelector("#mbImp"); if(ib) ib.onclick=importMetabase; const mr=el.querySelector("#mbsRun"); if(mr) mr.onclick=()=>{ if(!guard("metrics")) return; mr.disabled=true; mbsLoad(true); }; const mdt=el.querySelector("#mbsDates"); if(mdt) mdt.onclick=mbsDatesForm; };
   if(sec==="sort") return vOpsSort(el,f,head,bind0);
   if(sec==="ch") return vOpsCH(el,f,head,bind0,"sps");
   if(sec==="chb") return vOpsCH(el,f,head,bind0,"bps");
