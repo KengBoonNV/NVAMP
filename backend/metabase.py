@@ -9,7 +9,8 @@ Settings (all three needed; without them nothing runs):
     NVAMP_METABASE_URL      https://metabase.example.com
     NVAMP_METABASE_API_KEY  secret; its Metabase group only needs to view that question
     NVAMP_METABASE_CARD     the question's number, from its address: /question/<number>-name
-    NVAMP_METABASE_TIME     optional, HH:MM Singapore time (UTC+8, same as MY and PH); default 09:00
+    NVAMP_METABASE_TIME     optional, HH:MM Singapore time (UTC+8, same as MY and PH); default 09:00.
+                            "off" stops the daily run; people can still fetch from the page
 
 The question may be either report NVAMP already reads: one row per scan (Device, Raw Weight, ...) or
 the dim / weigh default summary (Device, Date, total_scans_by_device, weight_default, dim_default).
@@ -66,7 +67,10 @@ def config() -> dict | None:
     return {"url": url, "key": key, "card": card} if url and key and card else None
 
 
-def run_time() -> tuple[int, int]:
+def run_time() -> tuple[int, int] | None:
+    """When the daily run may start; None when it is switched off."""
+    if (os.getenv("NVAMP_METABASE_TIME") or "").strip().lower() == "off":
+        return None
     m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", (os.getenv("NVAMP_METABASE_TIME") or "").strip())
     return (int(m[1]), int(m[2])) if m else (9, 0)
 
@@ -574,7 +578,8 @@ async def run(store, by: str) -> None:
 # ---------------------------------------------------------------- schedule
 
 def due(st: dict, now: datetime) -> bool:
-    if (now.hour, now.minute) < run_time():
+    start_at = run_time()
+    if start_at is None or (now.hour, now.minute) < start_at:
         return False
     if (st.get("lastDay") or "") >= str(now.date() - timedelta(days=1)):
         return False
@@ -602,7 +607,7 @@ def start(coro) -> asyncio.Task:
 
 async def status(store) -> dict:
     st = await store.get_doc(STATE) or {}
-    running = _running(st)
-    return {"configured": bool(config()), "time": "%02d:%02d" % run_time(), "running": running,
+    running, at = _running(st), run_time()
+    return {"configured": bool(config()), "time": "%02d:%02d" % at if at else "", "running": running,
             "progress": st.get("progress") if running else None,
             **{k: st.get(k) for k in ("ok", "error", "lastDay", "lastOkAt", "finishedAt", "result", "picked")}}
