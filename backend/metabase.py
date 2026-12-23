@@ -526,7 +526,7 @@ async def run_days(store, by: str, days: list[date]) -> None:
     if result["days"]:
         await _log_run(store, "Metabase fetch of chosen dates", result)
     out.update(finishedAt=_iso(_now()), missing=sorted(want - set(result["days"])),
-               result={**result, "unmatched": result["unmatched"][:50]})
+               result={**result, "unmatched": result["unmatched"][:500]})
     await _put_state(store, {"running": False, "progress": None, "picked": out})
 
 
@@ -568,7 +568,7 @@ async def run(store, by: str) -> None:
         patch.update(ok=False, error=f"Unexpected error ({e.__class__.__name__}); see the backend logs")
         log.exception("Metabase sync failed")
     await _put_state(store, {**patch, "running": False, "finishedAt": _iso(_now()),
-                             "result": {**result, "days": result["days"][-31:], "unmatched": result["unmatched"][:50]}})
+                             "result": {**result, "days": result["days"][-31:], "unmatched": result["unmatched"][:500]}})
 
 
 # ---------------------------------------------------------------- schedule
